@@ -22,7 +22,7 @@
                 <div class="photo-item" 
                      data-id="<?= $photo['id'] ?>" 
                      data-full="<?= base_url($photo['path']) ?>"
-                     data-filename="<?= $photo['filename'] ?>"
+                     data-filename="<?= esc($photo['filename'], 'attr') ?>"
                      data-size="<?= round($photo['size'] / 1024 / 1024, 2) ?> MB"
                      data-dimensions="<?= $photo['width'] ? $photo['width'].' x '.$photo['height'] : 'Video' ?>"
                      data-date="<?= date('M d, Y H:i', strtotime($photo['taken_at'])) ?>"
@@ -31,7 +31,7 @@
                         <video src="<?= base_url($photo['path']) ?>" class="w-100 h-100 object-fit-cover" muted loop preload="metadata" onmouseover="this.play()" onmouseout="this.pause()"></video>
                         <div class="position-absolute bottom-0 end-0 p-1 m-1 bg-dark bg-opacity-75 text-white rounded small" style="pointer-events: none;"><i class="bi bi-play-btn me-1"></i>Video</div>
                     <?php else: ?>
-                        <img src="<?= base_url($photo['thumbnail_path']) ?>" alt="<?= $photo['filename'] ?>" loading="lazy">
+                        <img src="<?= esc(base_url($photo['thumbnail_path']), 'attr') ?>" alt="<?= esc($photo['filename'], 'attr') ?>" loading="lazy">
                     <?php endif; ?>
                     
                     <div class="position-absolute top-0 start-0 p-1 m-1 bg-primary text-white rounded-circle d-flex align-items-center justify-content-center shadow" style="width:24px;height:24px;z-index:10;" title="Shared via Link">
@@ -49,7 +49,7 @@
                 <div class="photo-item" 
                      data-id="<?= $photo['id'] ?>" 
                      data-full="<?= base_url($photo['path']) ?>"
-                     data-filename="<?= $photo['filename'] ?>"
+                     data-filename="<?= esc($photo['filename'], 'attr') ?>"
                      data-size="<?= round($photo['size'] / 1024 / 1024, 2) ?> MB"
                      data-dimensions="<?= $photo['width'] ? $photo['width'].' x '.$photo['height'] : 'Video' ?>"
                      data-date="<?= date('M d, Y H:i', strtotime($photo['taken_at'])) ?>"
@@ -58,7 +58,7 @@
                         <video src="<?= base_url($photo['path']) ?>" class="w-100 h-100 object-fit-cover" muted loop preload="metadata" onmouseover="this.play()" onmouseout="this.pause()"></video>
                         <div class="position-absolute bottom-0 end-0 p-1 m-1 bg-dark bg-opacity-75 text-white rounded small" style="pointer-events: none;"><i class="bi bi-play-btn me-1"></i>Video</div>
                     <?php else: ?>
-                        <img src="<?= base_url($photo['thumbnail_path']) ?>" alt="<?= $photo['filename'] ?>" loading="lazy">
+                        <img src="<?= esc(base_url($photo['thumbnail_path']), 'attr') ?>" alt="<?= esc($photo['filename'], 'attr') ?>" loading="lazy">
                     <?php endif; ?>
                 </div>
             <?php endforeach; ?>

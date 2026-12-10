@@ -28,6 +28,7 @@ class CronRun extends BaseCommand
             'photos:generate-missing-thumbs' => setting('Cron.photosThumbs') ?? '*/30 * * * *',
             'auth:prune-tokens'              => setting('Cron.authPrune') ?? '0 4 * * *',
             'qdrant:sync-vectors'            => setting('Cron.qdrantSync') ?? '30 3 * * 0',
+            'logs:archive'                   => setting('Cron.logsArchive') ?? '15 2 * * *',
             'logs:prune'                     => setting('Cron.logsPrune') ?? '30 4 * * 0',
         ];
 

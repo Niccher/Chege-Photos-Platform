@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import json
+import time
 import asyncio
 import logging
 from datetime import datetime, timezone
@@ -164,18 +165,28 @@ class JobQueue:
                         continue
 
                 task_name = getattr(func, "__name__", "unknown")
+                photo_id = kwargs.get("photo_id") or (args[0] if args else None)
                 self._current_tasks[worker_id] = task_name
+                job_started = time.perf_counter()
                 log.info(
-                    "[Worker %d] Running ML job %s (source: %s)...",
+                    "[Worker %d] Running ML job %s photo_id=%s (source=%s)...",
                     worker_id,
                     task_name,
+                    photo_id,
                     "Redis" if from_redis else "in-memory",
                 )
 
                 loop = asyncio.get_running_loop()
                 await loop.run_in_executor(None, lambda: func(*args, **kwargs))
+                duration_ms = (time.perf_counter() - job_started) * 1000
                 self.total_processed += 1
-                log.info("[Worker %d] ML job %s finished successfully.", worker_id, task_name)
+                log.info(
+                    "[Worker %d] ML job %s photo_id=%s finished in %.1fms.",
+                    worker_id,
+                    task_name,
+                    photo_id,
+                    duration_ms,
+                )
 
                 # Broadcast completion event on Redis Pub/Sub
                 if self.use_redis and self.redis_client:

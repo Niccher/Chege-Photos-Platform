@@ -78,14 +78,16 @@ def encode_image(image_path: str) -> list[float]:
     model, processor = get_siglip_model_and_processor()
     device = next(model.parameters()).device
     try:
-        image = Image.open(image_path).convert("RGB")
+        from app.ml.image_io import load_rgb_image
+
+        image = load_rgb_image(image_path)
         inputs = processor(images=image, return_tensors="pt")
         inputs = {k: v.to(device) for k, v in inputs.items()}
         with torch.no_grad():
             features = model.get_image_features(**inputs)
             if hasattr(features, "pooler_output"):
                 features = features.pooler_output
-        features = features / features.norm(dim=-1, keepdim=True)
+        features = features / features.norm(dim=-1, keepdim=True).clamp(min=1e-12)
         return features[0].cpu().numpy().tolist()
     except Exception as exc:
         log.error("Failed to generate SigLIP 768-d embedding for image %s: %s", image_path, exc)

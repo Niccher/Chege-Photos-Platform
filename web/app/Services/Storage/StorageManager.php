@@ -17,8 +17,8 @@ class StorageManager
         $this->driver       = $config['driver'] ?? $this->getSetting('Storage.driver') ?? $this->getEnv('STORAGE_DRIVER') ?? 'minio';
         $this->endpoint     = rtrim($config['endpoint'] ?? $this->getSetting('Storage.s3Endpoint') ?? $this->getEnv('S3_ENDPOINT') ?? 'http://minio:9000', '/');
         $this->bucket       = $config['bucket'] ?? $this->getSetting('Storage.s3Bucket') ?? $this->getEnv('S3_BUCKET') ?? 'chege-photos';
-        $this->accessKey    = $config['accessKey'] ?? $this->getSetting('Storage.s3AccessKey') ?? $this->getEnv('S3_ACCESS_KEY') ?? 'minio_admin';
-        $this->secretKey    = $config['secretKey'] ?? $this->getSetting('Storage.s3SecretKey') ?? $this->getEnv('S3_SECRET_KEY') ?? 'minio_password123';
+        $this->accessKey    = (string) ($config['accessKey'] ?? $this->getSetting('Storage.s3AccessKey') ?? $this->getEnv('S3_ACCESS_KEY') ?? '');
+        $this->secretKey    = (string) ($config['secretKey'] ?? $this->getSetting('Storage.s3SecretKey') ?? $this->getEnv('S3_SECRET_KEY') ?? '');
         $this->region       = $config['region'] ?? $this->getSetting('Storage.s3Region') ?? $this->getEnv('S3_REGION') ?? 'us-east-1';
         
         $pathStyleVal       = $config['usePathStyle'] ?? $this->getSetting('Storage.s3UsePathStyle') ?? $this->getEnv('S3_USE_PATH_STYLE') ?? true;

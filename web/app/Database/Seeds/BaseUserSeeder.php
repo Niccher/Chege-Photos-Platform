@@ -18,18 +18,22 @@ abstract class BaseUserSeeder extends Seeder
     protected string $emailEnv        = 'ADMIN_EMAIL';
     protected string $passwordEnv     = 'ADMIN_PASSWORD';
     protected string $usernameEnv     = 'ADMIN_USERNAME';
-    protected string $emailDefault    = 'admin@example.com';
-    protected string $passwordDefault = 'Admin@2024!';
-    protected string $usernameDefault = 'admin';
+    protected string $emailDefault    = '';
+    protected string $passwordDefault = '';
+    protected string $usernameDefault = '';
 
     public function run(): void
     {
-        $username = env($this->usernameEnv, $this->usernameDefault);
-        $email    = env($this->emailEnv, $this->emailDefault);
-        $password = env($this->passwordEnv, $this->passwordDefault);
+        $username = (string) env($this->usernameEnv, $this->usernameDefault);
+        $email    = (string) env($this->emailEnv, $this->emailDefault);
+        $password = (string) env($this->passwordEnv, $this->passwordDefault);
+        $forcePasswordReset = filter_var(
+            env('SEED_FORCE_PASSWORD_RESET', getenv('SEED_FORCE_PASSWORD_RESET') ?: false),
+            FILTER_VALIDATE_BOOLEAN
+        );
 
         if ($username === '' || $email === '' || $password === '') {
-            echo "  Skipping group '{$this->group}': a credential env var is empty.\n";
+            echo "  Skipping group '{$this->group}': required credential env var(s) not set.\n";
 
             return;
         }
@@ -37,43 +41,45 @@ abstract class BaseUserSeeder extends Seeder
         /** @var UserModel $users */
         $users = model(UserModel::class);
 
-        // If the username already exists, synchronize credentials and ensure group.
+        // If the username already exists, ensure group/activation without overwriting password
+        // unless SEED_FORCE_PASSWORD_RESET=true is explicitly set.
         $existing = $users->where('username', $username)->first();
         if ($existing !== null) {
             $existing->addGroup($this->group);
             $existing->activate();
 
-            // Synchronize email and password from env / defaults
-            $existing->email    = $email;
-            $existing->password = $password;
-            $users->skipValidation(true)->save($existing);
+            if ($forcePasswordReset) {
+                $existing->email    = $email;
+                $existing->password = $password;
+                $users->skipValidation(true)->save($existing);
 
-            // Also guarantee auth_identities record is synchronized
-            $identityModel = model(UserIdentityModel::class);
-            $identity      = $identityModel
-                ->where('user_id', $existing->id)
-                ->where('type', 'email_password')
-                ->first();
+                $identityModel = model(UserIdentityModel::class);
+                $identity      = $identityModel
+                    ->where('user_id', $existing->id)
+                    ->where('type', 'email_password')
+                    ->first();
 
-            if ($identity !== null) {
-                $identity->secret  = $email;
-                $identity->secret2 = service('passwords')->hash($password);
-                $identityModel->save($identity);
+                if ($identity !== null) {
+                    $identity->secret  = $email;
+                    $identity->secret2 = service('passwords')->hash($password);
+                    $identityModel->save($identity);
+                } else {
+                    $identityModel->insert([
+                        'user_id' => $existing->id,
+                        'type'    => 'email_password',
+                        'secret'  => $email,
+                        'secret2' => service('passwords')->hash($password),
+                    ]);
+                }
+                echo "  User '{$username}' already exists — password reset (SEED_FORCE_PASSWORD_RESET=true) and group '{$this->group}' ensured.\n";
             } else {
-                $identityModel->insert([
-                    'user_id' => $existing->id,
-                    'type'    => 'email_password',
-                    'secret'  => $email,
-                    'secret2' => service('passwords')->hash($password),
-                ]);
+                echo "  User '{$username}' already exists — group '{$this->group}' ensured (existing password preserved).\n";
             }
-
-            echo "  User '{$username}' already exists — credentials synchronized and group '{$this->group}' ensured.\n";
 
             return;
         }
 
-        // If the email is already registered, synchronize password and ensure group.
+        // If the email is already registered, ensure group/activation without overwriting password.
         $identityModel = model(UserIdentityModel::class);
         $identity      = $identityModel
             ->where('type', 'email_password')
@@ -84,13 +90,16 @@ abstract class BaseUserSeeder extends Seeder
             if ($emailUser !== null) {
                 $emailUser->addGroup($this->group);
                 $emailUser->activate();
-                $emailUser->password = $password;
-                $users->skipValidation(true)->save($emailUser);
+                if ($forcePasswordReset) {
+                    $emailUser->password = $password;
+                    $users->skipValidation(true)->save($emailUser);
 
-                $identity->secret2 = service('passwords')->hash($password);
-                $identityModel->save($identity);
-
-                echo "  User with email '{$email}' already exists — credentials synchronized and group '{$this->group}' ensured.\n";
+                    $identity->secret2 = service('passwords')->hash($password);
+                    $identityModel->save($identity);
+                    echo "  User with email '{$email}' already exists — password reset (SEED_FORCE_PASSWORD_RESET=true) and group '{$this->group}' ensured.\n";
+                } else {
+                    echo "  User with email '{$email}' already exists — group '{$this->group}' ensured (existing password preserved).\n";
+                }
 
                 return;
             }

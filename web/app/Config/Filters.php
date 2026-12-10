@@ -38,6 +38,7 @@ class Filters extends BaseFilters
         'tokens'        => \CodeIgniter\Shield\Filters\TokenAuth::class,
         'chain'         => \CodeIgniter\Shield\Filters\ChainAuth::class,
         'throttle'      => \CodeIgniter\Shield\Filters\AuthRates::class,
+        'requestid'     => \App\Filters\RequestIdFilter::class,
     ];
 
     /**
@@ -76,11 +77,13 @@ class Filters extends BaseFilters
      */
     public array $globals = [
         'before' => [
+            'requestid',
             // 'honeypot',
             'csrf' => ['except' => ['api/*', 'api/v1/*']],
             // 'invalidchars',
         ],
         'after' => [
+            'requestid',
             // 'honeypot',
             // 'secureheaders',
         ],

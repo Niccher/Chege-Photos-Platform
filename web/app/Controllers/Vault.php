@@ -106,6 +106,8 @@ class Vault extends BaseController
                 $faceRows = $db->table('tbl_face_encodings fe')
                     ->select('fe.person_id, p.path, p.thumbnail_path')
                     ->join('tbl_photos p', 'p.id = fe.photo_id')
+                    ->where('p.user_id', $user->id)
+                    ->where('p.deleted_at IS NULL', null, false)
                     ->whereIn('fe.person_id', $pIds)
                     ->where('p.is_vault', 0)
                     ->orderBy('fe.id', 'ASC')
@@ -128,6 +130,8 @@ class Vault extends BaseController
                 $vFaceRows = $db->table('tbl_face_encodings fe')
                     ->select('fe.person_id, p.id AS photo_id')
                     ->join('tbl_photos p', 'p.id = fe.photo_id')
+                    ->where('p.user_id', $user->id)
+                    ->where('p.deleted_at IS NULL', null, false)
                     ->whereIn('fe.person_id', $vpIds)
                     ->where('p.is_vault', 1)
                     ->orderBy('fe.id', 'ASC')
@@ -178,8 +182,33 @@ class Vault extends BaseController
         }
 
         $userId = auth()->id();
+        $user   = auth()->user();
         $db     = \Config\Database::connect();
         $table  = $db->tableExists('users') ? 'users' : 'tbl_users';
+        $userRow = $db->table($table)->where('id', $userId)->get()->getRowArray();
+
+        // If a PIN is already configured, require current PIN or master account password
+        if (! empty($userRow['vault_pin_hash'])) {
+            $currentPin      = trim((string) ($this->request->getPost('current_pin') ?? ''));
+            $accountPassword = (string) ($this->request->getPost('account_password') ?? '');
+
+            $pinValid = ($currentPin !== '' && password_verify($currentPin, $userRow['vault_pin_hash']));
+            $passValid = false;
+            if (! $pinValid && $accountPassword !== '' && $user && ! empty($user->email)) {
+                $check = auth()->check([
+                    'email'    => $user->email,
+                    'password' => $accountPassword,
+                ]);
+                $passValid = $check->isOK();
+            }
+
+            if (! $pinValid && ! $passValid) {
+                return $this->response->setJSON([
+                    'status'  => 'error',
+                    'message' => 'A Vault PIN is already configured. Provide your current PIN or account password to change it.',
+                ])->setStatusCode(403);
+            }
+        }
 
         $db->table($table)->where('id', $userId)->update([
             'vault_pin_hash'        => password_hash($pin, PASSWORD_DEFAULT),
@@ -313,9 +342,17 @@ class Vault extends BaseController
 
         $photoModel = new PhotoModel();
         $photos = $photoModel->where('user_id', $userId)->whereIn('id', $photoIds)->findAll();
+        $ownedIds = array_values(array_unique(array_map('intval', array_column($photos, 'id'))));
+
+        if (empty($ownedIds)) {
+            return $this->response->setJSON([
+                'status'  => 'error',
+                'message' => 'No owned photos found to move into the vault.',
+            ])->setStatusCode(404);
+        }
 
         $updated = $photoModel->where('user_id', $userId)
-                              ->whereIn('id', $photoIds)
+                              ->whereIn('id', $ownedIds)
                               ->set([
                                   'is_vault'        => 1,
                                   'vault_locked_at' => date('Y-m-d H:i:s'),
@@ -337,19 +374,22 @@ class Vault extends BaseController
             }
         }
 
-        // Privacy Shield: revoke any existing shares and album associations
+        // Privacy Shield: revoke any existing shares, public links, and album associations for OWNED photos only
         $db = \Config\Database::connect();
         if ($db->tableExists('tbl_photo_shares')) {
-            $db->table('tbl_photo_shares')->whereIn('photo_id', $photoIds)->delete();
+            $db->table('tbl_photo_shares')->whereIn('photo_id', $ownedIds)->delete();
+        }
+        if ($db->tableExists('tbl_shared_links')) {
+            $db->table('tbl_shared_links')->whereIn('photo_id', $ownedIds)->delete();
         }
         if ($db->tableExists('tbl_album_photos')) {
-            $db->table('tbl_album_photos')->whereIn('photo_id', $photoIds)->delete();
+            $db->table('tbl_album_photos')->whereIn('photo_id', $ownedIds)->delete();
         }
 
         return $this->response->setJSON([
             'status'  => 'success',
             'message' => 'Photo(s) safely moved into the Private Locked Vault.',
-            'count'   => count($photoIds),
+            'count'   => count($ownedIds),
         ]);
     }
 
@@ -529,18 +569,18 @@ class Vault extends BaseController
         }
 
         $personModel = new \App\Models\PersonModel();
-        $person = $personModel->find($personId);
-        $personName = !empty($person['name']) ? $person['name'] : "Person #{$personId}";
-
         // Get all photos of this user containing this person's face that are NOT currently in vault
         $photoIds = $personModel->getPersonPhotoIds($personId, $userId, 0);
 
         if (empty($photoIds)) {
             return $this->response->setJSON([
                 'status'  => 'error',
-                'message' => "No unvaulted photos found for {$personName}."
+                'message' => 'No unvaulted photos found for this person.'
             ])->setStatusCode(404);
         }
+
+        $person = $personModel->find($personId);
+        $personName = !empty($person['name']) ? $person['name'] : "Person #{$personId}";
 
         $photoModel = new PhotoModel();
         $photoModel->where('user_id', $userId)
@@ -551,10 +591,13 @@ class Vault extends BaseController
                    ])
                    ->update();
 
-        // Privacy Shield: revoke any existing shares and album associations
+        // Privacy Shield: revoke any existing shares, public links, and album associations
         $db = \Config\Database::connect();
         if ($db->tableExists('tbl_photo_shares')) {
             $db->table('tbl_photo_shares')->whereIn('photo_id', $photoIds)->delete();
+        }
+        if ($db->tableExists('tbl_shared_links')) {
+            $db->table('tbl_shared_links')->whereIn('photo_id', $photoIds)->delete();
         }
         if ($db->tableExists('tbl_album_photos')) {
             $db->table('tbl_album_photos')->whereIn('photo_id', $photoIds)->delete();
@@ -584,18 +627,18 @@ class Vault extends BaseController
         }
 
         $personModel = new \App\Models\PersonModel();
-        $person = $personModel->find($personId);
-        $personName = !empty($person['name']) ? $person['name'] : "Person #{$personId}";
-
         // Get all vaulted photos of this user containing this person's face
         $photoIds = $personModel->getPersonPhotoIds($personId, $userId, 1);
 
         if (empty($photoIds)) {
             return $this->response->setJSON([
                 'status'  => 'error',
-                'message' => "No vaulted photos found for {$personName}."
+                'message' => 'No vaulted photos found for this person.'
             ])->setStatusCode(404);
         }
+
+        $person = $personModel->find($personId);
+        $personName = !empty($person['name']) ? $person['name'] : "Person #{$personId}";
 
         $photoModel = new PhotoModel();
         $photoModel->where('user_id', $userId)
@@ -630,6 +673,8 @@ class Vault extends BaseController
             $faceRows = $db->table('tbl_face_encodings fe')
                 ->select('fe.person_id, p.path, p.thumbnail_path')
                 ->join('tbl_photos p', 'p.id = fe.photo_id')
+                ->where('p.user_id', $userId)
+                ->where('p.deleted_at IS NULL', null, false)
                 ->whereIn('fe.person_id', $pIds)
                 ->where('p.is_vault', 0)
                 ->orderBy('fe.id', 'ASC')
@@ -652,6 +697,8 @@ class Vault extends BaseController
             $vFaceRows = $db->table('tbl_face_encodings fe')
                 ->select('fe.person_id, p.id AS photo_id')
                 ->join('tbl_photos p', 'p.id = fe.photo_id')
+                ->where('p.user_id', $userId)
+                ->where('p.deleted_at IS NULL', null, false)
                 ->whereIn('fe.person_id', $vpIds)
                 ->where('p.is_vault', 1)
                 ->orderBy('fe.id', 'ASC')

@@ -688,12 +688,13 @@ function showFaceModal(el) {
     document.getElementById('faceModalName').textContent = personName || 'Unassigned Face';
 
     // Set simple attributes
+    const safeGender = gender ? escapeHtml(gender.charAt(0).toUpperCase() + gender.slice(1)) : '';
     document.getElementById('metaGender').innerHTML = gender ? 
-        `<span class="badge ${gender.toLowerCase() === 'male' ? 'bg-primary-subtle text-primary' : 'bg-danger-subtle text-danger'}">${gender.charAt(0).toUpperCase() + gender.slice(1)}</span>` : 
+        `<span class="badge ${gender.toLowerCase() === 'male' ? 'bg-primary-subtle text-primary' : 'bg-danger-subtle text-danger'}">${safeGender}</span>` : 
         '<span class="text-muted">Unknown</span>';
         
     document.getElementById('metaAge').innerHTML = age ? 
-        `<span class="badge bg-secondary-subtle text-secondary-emphasis">~${age} years</span>` : 
+        `<span class="badge bg-secondary-subtle text-secondary-emphasis">~${escapeHtml(age)} years</span>` : 
         '<span class="text-muted">Unknown</span>';
 
     document.getElementById('metaScore').innerHTML = score ? 

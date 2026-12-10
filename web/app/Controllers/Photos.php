@@ -509,7 +509,10 @@ class Photos extends BaseController
         $tempPath = $file->getTempName();
 
         $photoModel = new \App\Models\PhotoModel();
-        $userId = auth()->id() ?: 1;
+        $userId = auth()->id();
+        if (! $userId) {
+            return $this->response->setJSON(['status' => 'error', 'message' => 'Unauthorized'])->setStatusCode(401);
+        }
 
         // For large media (> 100MB), defer SHA-256 calculation to background to avoid upload freezes/timeouts
         $isLargeMedia = ($size > 100 * 1024 * 1024);
@@ -866,10 +869,10 @@ class Photos extends BaseController
         $photoModel = new \App\Models\PhotoModel();
         $shareModel = new \App\Models\SharedLinkModel();
 
-        // Verify ownership
-        $photo = $photoModel->where('user_id', auth()->id())->find($id);
+        // Verify ownership and block sharing vaulted media
+        $photo = $photoModel->where('user_id', auth()->id())->where('is_vault', 0)->find($id);
         if (!$photo) {
-            return $this->response->setJSON(['status' => 'error', 'message' => 'Photo not found']);
+            return $this->response->setJSON(['status' => 'error', 'message' => 'Photo not found'])->setStatusCode(404);
         }
 
         $preset = $this->request->getPost('expires_preset');
@@ -1061,7 +1064,7 @@ class Photos extends BaseController
             }
         }
 
-        $photo = $photoModel->find($link['photo_id']);
+        $photo = $photoModel->where('is_vault', 0)->find($link['photo_id']);
         if (!$photo) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound("Shared photo no longer exists.");
         }
@@ -1838,17 +1841,6 @@ class Photos extends BaseController
         }
     }
 
-    public function migrate()
-    {
-        $migrate = \Config\Services::migrations();
-        try {
-            $migrate->latest();
-            return "Migration successful";
-        } catch (\Throwable $e) {
-            return "Migration failed: " . $e->getMessage();
-        }
-    }
-
     public function bulkAction()
     {
         $userId  = auth()->id();
@@ -1864,24 +1856,24 @@ class Photos extends BaseController
 
         switch ($action) {
             case 'archive':
-                $photoModel->whereIn('id', $photoIds)->where('user_id', $userId)->set(['is_archived' => true])->update();
+                $photoModel->whereIn('id', $photoIds)->where('user_id', $userId)->where('is_vault', 0)->set(['is_archived' => true])->update();
                 $this->clearSidebarCountsCache();
                 break;
             case 'unarchive':
-                $photoModel->whereIn('id', $photoIds)->where('user_id', $userId)->set(['is_archived' => false])->update();
+                $photoModel->whereIn('id', $photoIds)->where('user_id', $userId)->where('is_vault', 0)->set(['is_archived' => false])->update();
                 $this->clearSidebarCountsCache();
                 break;
             case 'favorite':
-                $photoModel->whereIn('id', $photoIds)->where('user_id', $userId)->set(['is_favorite' => true])->update();
+                $photoModel->whereIn('id', $photoIds)->where('user_id', $userId)->where('is_vault', 0)->set(['is_favorite' => true])->update();
                 $this->clearSidebarCountsCache();
                 break;
             case 'unfavorite':
-                $photoModel->whereIn('id', $photoIds)->where('user_id', $userId)->set(['is_favorite' => false])->update();
+                $photoModel->whereIn('id', $photoIds)->where('user_id', $userId)->where('is_vault', 0)->set(['is_favorite' => false])->update();
                 $this->clearSidebarCountsCache();
                 break;
             case 'delete':
                 // Soft delete (moves to trash)
-                $photoModel->whereIn('id', $photoIds)->where('user_id', $userId)->delete();
+                $photoModel->whereIn('id', $photoIds)->where('user_id', $userId)->where('is_vault', 0)->delete();
                 $this->clearSidebarCountsCache();
                 break;
             case 'trash':
@@ -1889,6 +1881,7 @@ class Photos extends BaseController
                 $db->table('photos')
                     ->whereIn('id', $photoIds)
                     ->where('user_id', $userId)
+                    ->where('is_vault', 0)
                     ->where('deleted_at IS NULL', null, false)
                     ->set('deleted_at', date('Y-m-d H:i:s'))
                     ->update();
@@ -1898,6 +1891,8 @@ class Photos extends BaseController
                 $photos = $db->table('photos')
                     ->whereIn('id', $photoIds)
                     ->where('user_id', $userId)
+                    ->where('is_vault', 0)
+                    ->where('deleted_at IS NULL', null, false)
                     ->get()
                     ->getResultArray();
                 if (empty($photos)) {
@@ -1999,107 +1994,7 @@ class Photos extends BaseController
 
     private function getMergedMetadata($path)
     {
-        if (!function_exists('exif_read_data')) return null;
-
-        $result = [
-            'taken_at' => null,
-            'lat'      => null,
-            'lng'      => null,
-            'exif'     => null
-        ];
-
-        try {
-            $exif = @exif_read_data($path, 'ANY_TAG', true, true);
-            if (!$exif) return $result;
-
-            // 1. Extract Date (try multiple fields)
-            if (isset($exif['EXIF']['DateTimeOriginal'])) {
-                $result['taken_at'] = date('Y-m-d H:i:s', strtotime($exif['EXIF']['DateTimeOriginal']));
-            } elseif (isset($exif['EXIF']['DateTimeDigitized'])) {
-                $result['taken_at'] = date('Y-m-d H:i:s', strtotime($exif['EXIF']['DateTimeDigitized']));
-            } elseif (isset($exif['IFD0']['DateTime'])) {
-                $result['taken_at'] = date('Y-m-d H:i:s', strtotime($exif['IFD0']['DateTime']));
-            } elseif (isset($exif['FILE']['FileDateTime'])) {
-                $result['taken_at'] = date('Y-m-d H:i:s', $exif['FILE']['FileDateTime']);
-            }
-
-            // 2. Extract GPS (including altitude & direction)
-            if (isset($exif['GPS']['GPSLatitude'], $exif['GPS']['GPSLatitudeRef'], $exif['GPS']['GPSLongitude'], $exif['GPS']['GPSLongitudeRef'])) {
-                $result['lat'] = $this->getGpsValue($exif['GPS']['GPSLatitude'], $exif['GPS']['GPSLatitudeRef']);
-                $result['lng'] = $this->getGpsValue($exif['GPS']['GPSLongitude'], $exif['GPS']['GPSLongitudeRef']);
-            }
-
-            // 3. Store all useful EXIF data as a rich JSON object
-            $richExif = [];
-
-            // IFD0 — camera body info
-            foreach (['Make', 'Model', 'Software', 'Artist', 'Copyright', 'Orientation', 'ImageDescription'] as $k) {
-                if (!empty($exif['IFD0'][$k])) $richExif[$k] = $exif['IFD0'][$k];
-            }
-
-            // EXIF — shooting parameters
-            $exifFields = [
-                'ExposureTime', 'FNumber', 'ISOSpeedRatings', 'FocalLength',
-                'FocalLengthIn35mmFilm', 'ExposureBiasValue', 'MaxApertureValue',
-                'MeteringMode', 'ExposureProgram', 'Flash', 'WhiteBalance',
-                'DigitalZoomRatio', 'SceneCaptureType', 'Contrast', 'Saturation',
-                'Sharpness', 'SubjectDistance', 'LightSource', 'ColorSpace',
-                'ExposureMode', 'SensingMethod', 'FileSource', 'SceneType',
-                'CustomRendered', 'GainControl',
-            ];
-            foreach ($exifFields as $k) {
-                if (isset($exif['EXIF'][$k])) $richExif[$k] = $exif['EXIF'][$k];
-            }
-
-            // GPS — full GPS data
-            $gpsFields = ['GPSLatitudeRef', 'GPSLatitude', 'GPSLongitudeRef', 'GPSLongitude',
-                          'GPSAltitudeRef', 'GPSAltitude', 'GPSImgDirectionRef', 'GPSImgDirection',
-                          'GPSMapDatum', 'GPSSpeedRef', 'GPSSpeed', 'GPSTrackRef', 'GPSTrack'];
-            foreach ($gpsFields as $k) {
-                if (isset($exif['GPS'][$k])) $richExif[$k] = $exif['GPS'][$k];
-            }
-
-            // Thumbnail info
-            if (isset($exif['THUMBNAIL']['THUMBNAIL_FORMAT'])) {
-                $richExif['ThumbnailFormat'] = $exif['THUMBNAIL']['THUMBNAIL_FORMAT'];
-            }
-
-            // Computed fields for convenience
-            if (isset($exif['COMPUTED']['ApertureFNumber'])) {
-                $richExif['ApertureFNumber'] = $exif['COMPUTED']['ApertureFNumber'];
-            }
-            if (isset($exif['COMPUTED']['CCDWidth'])) {
-                $richExif['CCDWidth'] = $exif['COMPUTED']['CCDWidth'];
-            }
-
-            $result['exif'] = !empty($richExif) ? json_encode($richExif) : null;
-
-        } catch (\Throwable $e) {
-            log_message('warning', 'EXIF extraction error: ' . $e->getMessage());
-        }
-
-        return $result;
-    }
-
-
-    private function getGpsValue($coordinate, $ref)
-    {
-        if (!is_array($coordinate)) return null;
-        
-        $degrees = count($coordinate) > 0 ? $this->gpsToFloat($coordinate[0]) : 0;
-        $minutes = count($coordinate) > 1 ? $this->gpsToFloat($coordinate[1]) : 0;
-        $seconds = count($coordinate) > 2 ? $this->gpsToFloat($coordinate[2]) : 0;
-
-        $flip = ($ref === 'W' || $ref === 'S') ? -1 : 1;
-        return ($degrees + $minutes / 60 + $seconds / 3600) * $flip;
-    }
-
-    private function gpsToFloat($coordPart)
-    {
-        $parts = explode('/', $coordPart);
-        if (count($parts) <= 0) return 0;
-        if (count($parts) === 1) return (float)$parts[0];
-        return (float)$parts[0] / (float)$parts[1];
+        return (new \App\Services\MetadataService())->extractFromFile((string) $path);
     }
 
     public static function generateVideoThumbnail(string $videoPath, string $thumbPath): bool

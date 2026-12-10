@@ -99,17 +99,20 @@ abstract class BaseController extends Controller
         $linkModel  = new \App\Models\SharedLinkModel();
         $shareModel = new \App\Models\PhotoShareModel();
 
-        $photosCount = $photoModel->where('user_id', $userId)->where('is_archived', false)->countAllResults();
-        $exploreCount = $photoModel->where('user_id', $userId)->where('is_archived', false)
+        $photosCount = $photoModel->where('user_id', $userId)->where('is_archived', false)->where('is_vault', 0)->countAllResults();
+        $exploreCount = $photoModel->where('user_id', $userId)->where('is_archived', false)->where('is_vault', 0)
             ->where('latitude IS NOT NULL')->where('longitude IS NOT NULL')->countAllResults();
 
         $publicLinkCount   = $linkModel->join('tbl_photos', 'tbl_photos.id = tbl_shared_links.photo_id')
-            ->where('tbl_photos.user_id', $userId)->countAllResults();
+            ->where('tbl_photos.user_id', $userId)
+            ->where('tbl_photos.is_vault', 0)
+            ->where('tbl_photos.deleted_at IS NULL', null, false)
+            ->countAllResults();
         $sharedWithMeCount = $shareModel->where('shared_with', $userId)->countAllResults();
 
-        $archiveCount   = $photoModel->where('user_id', $userId)->where('is_archived', true)->countAllResults();
-        $trashCount     = $photoModel->where('user_id', $userId)->onlyDeleted()->countAllResults();
-        $favoritesCount = $photoModel->where('user_id', $userId)->where('is_favorite', true)->where('is_archived', false)->countAllResults();
+        $archiveCount   = $photoModel->where('user_id', $userId)->where('is_archived', true)->where('is_vault', 0)->countAllResults();
+        $trashCount     = $photoModel->where('user_id', $userId)->where('is_vault', 0)->onlyDeleted()->countAllResults();
+        $favoritesCount = $photoModel->where('user_id', $userId)->where('is_favorite', true)->where('is_archived', false)->where('is_vault', 0)->countAllResults();
 
         $today        = date('m-d');
         $thisYear     = date('Y');
@@ -117,6 +120,7 @@ abstract class BaseController extends Controller
 
         $memoriesCount = $photoModel->where('user_id', $userId)
             ->where('is_archived', false)
+            ->where('is_vault', 0)
             ->groupStart()
                 ->groupStart()
                     ->where("DATE_FORMAT(taken_at, '%m-%d') =", $today)

@@ -752,21 +752,39 @@ class Settings extends BaseController
 
     public function refreshMetadata()
     {
-        $userId    = auth()->id();
-        $photoModel = new \App\Models\PhotoModel();
+        $userId          = auth()->id();
+        $photoModel      = new \App\Models\PhotoModel();
+        $metadataService = new \App\Services\MetadataService();
+        $storage         = new \App\Services\Storage\StorageManager();
 
         $photos = $photoModel->where('user_id', $userId)->findAll();
         $count  = 0;
 
         foreach ($photos as $photo) {
-            $fullPath = FCPATH . ltrim($photo['path'], '/');
-            if (! is_file($fullPath)) continue;
-
             $isVideo = strpos($photo['mime_type'] ?? '', 'video/') === 0;
-            if ($isVideo) continue;
+            if ($isVideo) {
+                continue;
+            }
 
-            $metadata = (new \App\Controllers\Photos())->getMergedMetadata($fullPath);
-            if (! $metadata || ! $metadata['exif']) continue;
+            $relativePath = ltrim((string) ($photo['path'] ?? ''), '/');
+            if ($relativePath === '') {
+                continue;
+            }
+
+            $fullPath = FCPATH . $relativePath;
+            $metadata = null;
+
+            if (is_file($fullPath)) {
+                $metadata = $metadataService->extractFromFile($fullPath);
+            } elseif ($storage->isConfigured()) {
+                $metadata = $storage->withTempObject($relativePath, static function (string $tmpPath) use ($metadataService) {
+                    return $metadataService->extractFromFile($tmpPath);
+                });
+            }
+
+            if (! $metadata || empty($metadata['exif'])) {
+                continue;
+            }
 
             $photoModel->update($photo['id'], [
                 'exif_data' => $metadata['exif'],
@@ -787,10 +805,12 @@ class Settings extends BaseController
 
     public function exportData()
     {
-        $userId  = auth()->id();
-        $type    = $this->request->getPost('type') ?? 'all'; // all, images, videos
-        $includeMetadata = (bool) ($this->request->getPost('metadata') ?? true);
-        $includeAlbums   = (bool) ($this->request->getPost('albums') ?? true);
+        $userId          = auth()->id();
+        $type            = $this->request->getPost('type') ?? 'all'; // all, images, videos
+        $metaPost        = $this->request->getPost('metadata');
+        $albumsPost      = $this->request->getPost('albums');
+        $includeMetadata = $metaPost === null ? true : filter_var($metaPost, FILTER_VALIDATE_BOOLEAN);
+        $includeAlbums   = $albumsPost === null ? true : filter_var($albumsPost, FILTER_VALIDATE_BOOLEAN);
 
         if (! in_array($type, ['all', 'images', 'videos'], true)) {
             return $this->response->setJSON(['status' => 'error', 'message' => 'Invalid export type.']);
@@ -799,7 +819,7 @@ class Settings extends BaseController
         $photoModel = new \App\Models\PhotoModel();
         $db         = \Config\Database::connect();
 
-        $pQuery = $photoModel->where('user_id', $userId);
+        $pQuery = $photoModel->where('user_id', $userId)->where('is_vault', 0);
         if ($type === 'images') {
             $pQuery->where('mime_type NOT LIKE', 'video/%');
         } elseif ($type === 'videos') {
@@ -812,10 +832,11 @@ class Settings extends BaseController
         }
 
         $exportDir = WRITEPATH . 'uploads/exports/';
-        if (! is_dir($exportDir)) mkdir($exportDir, 0755, true);
+        if (! is_dir($exportDir)) mkdir($exportDir, 0750, true);
 
-        $token  = bin2hex(random_bytes(16));
-        $zipPath = $exportDir . $token . '.zip';
+        $token   = bin2hex(random_bytes(16));
+        $zipName = "user_{$userId}_{$token}.zip";
+        $zipPath = $exportDir . $zipName;
 
         $zip = new ZipArchive();
         if ($zip->open($zipPath, ZipArchive::CREATE) !== true) {
@@ -874,7 +895,7 @@ class Settings extends BaseController
 
         // Clean up old exports (older than 1 hour)
         foreach (glob($exportDir . '*.zip') as $oldZip) {
-            if (basename($oldZip) !== $token . '.zip' && filemtime($oldZip) < time() - 3600) {
+            if (basename($oldZip) !== $zipName && filemtime($oldZip) < time() - 3600) {
                 @unlink($oldZip);
             }
         }
@@ -891,7 +912,17 @@ class Settings extends BaseController
 
     public function downloadExport($token)
     {
-        $file = WRITEPATH . 'uploads/exports/' . basename($token) . '.zip';
+        $userId = auth()->id();
+        if (! $userId) {
+            return $this->response->setStatusCode(401)->setBody('Unauthorized');
+        }
+
+        $safeToken = preg_replace('/[^a-fA-F0-9]/', '', (string) $token);
+        if ($safeToken === '' || strlen($safeToken) !== 32) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Export file not found or expired.');
+        }
+
+        $file = WRITEPATH . 'uploads/exports/user_' . $userId . '_' . $safeToken . '.zip';
         if (! is_file($file)) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Export file not found or expired.');
         }

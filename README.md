@@ -43,6 +43,8 @@ flowchart TB
 - *(Optional)* NVIDIA GPU + NVIDIA Container Toolkit — automatically detected by `scripts/deploy.sh`
 
 ### 2. Configure & Deploy
+
+**Production / Standalone (standard ports `80` / `443` / `3306` / ...):**
 ```bash
 git clone <your-repo-url> chege-photos-platform
 cd chege-photos-platform
@@ -50,6 +52,14 @@ cp .env.example .env
 # Edit .env to set strong passwords and ML_API_KEY
 bash scripts/deploy.sh
 ```
+
+**Local / Multi-App Development (isolated Slot 1 `11xxx` ports — zero collisions when running multiple local apps):**
+```bash
+bash scripts/deploy-local.sh            # Default Slot 1 (HTTP :11080, HTTPS :11443, MySQL :11306, ...)
+bash scripts/deploy-local.sh --fast     # Skip image rebuild
+bash scripts/deploy-local.sh --slot 3   # Optional: pick another slot (13xxx)
+```
+`deploy-local.sh` writes `.env.local` (leaving production `.env` untouched), sets `CI_ENVIRONMENT=development`, skips `git stash`/`git pull`, and maps all host ports to `1<SLOT>xxx` so you can run 7+ Docker apps side-by-side (e.g. Slot 1 = `11xxx`, Slot 2 = `12xxx`, ..., Slot 7 = `17xxx`).
 
 `scripts/deploy.sh` automatically:
 1. Detects NVIDIA GPU hardware (`WHISPER_DEVICE=cuda` / `float16` / `cu124`) or defaults to CPU (`int8`).

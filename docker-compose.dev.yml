@@ -1,0 +1,16 @@
+# Chege Photos Platform — Local Development Override
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml --env-file .env.local up -d
+#   (used automatically by scripts/deploy-local.sh)
+
+services:
+  web:
+    environment:
+      CI_ENVIRONMENT: development
+    volumes:
+      - ./web:/var/www/html
+      - chege-photos-web-vendor:/var/www/html/vendor
+
+  ml:
+    volumes:
+      - ./ml/app:/app/app

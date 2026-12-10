@@ -1,6 +1,7 @@
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
 sqlalchemy==2.0.36
+alembic==1.14.1
 pymysql==1.1.1
 cryptography==44.0.0
 qdrant-client==1.13.2
@@ -8,7 +9,6 @@ pydantic-settings==2.7.1
 python-multipart==0.0.20
 numpy==2.5.1
 insightface==1.0.1
-hdbscan==0.8.44
 scikit-learn==1.9.0
 opencv-python-headless==5.0.0.93
 Pillow==12.3.0
@@ -21,6 +21,7 @@ faster-whisper>=1.1.0
 huggingface-hub>=0.25.0
 boto3>=1.35.0
 pytesseract==0.3.13
-opennsfw2
-nudenet
+opennsfw2==0.10.2
+nudenet==3.4.2
+psutil==6.1.1
 redis>=5.0.0

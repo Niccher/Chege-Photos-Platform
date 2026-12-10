@@ -27,13 +27,13 @@ class Database extends Config
     public array $default = [
         'DSN'          => '',
         'hostname'     => 'localhost',
-        'username'     => 'chegecac_photo_usr',
-        'password'     => 'V-0OFQ{&3)1#',
-        'database'     => 'chegecac_photos_app',
+        'username'     => '',
+        'password'     => '',
+        'database'     => '',
         'DBDriver'     => 'MySQLi',
         'DBPrefix'     => '',
         'pConnect'     => false,
-        'DBDebug'      => true,
+        'DBDebug'      => ENVIRONMENT !== 'production',
         'charset'      => 'utf8mb4',
         'DBCollat'     => 'utf8mb4_general_ci',
         'swapPre'      => '',
@@ -200,17 +200,17 @@ class Database extends Config
         $this->default['database'] = env('database.default.database', $this->default['database'] ?? '');
         $this->default['DBDriver'] = env('database.default.DBDriver', $this->default['DBDriver'] ?? 'MySQLi');
 
-        // 2. Direct Railway / Cloud environment variable overrides
-        if ($host = getenv('MYSQLHOST') ?: getenv('DB_HOST') ?: 'mysql') {
+        // 2. Direct Railway / Cloud environment variable overrides (only when explicitly set)
+        if ($host = getenv('MYSQLHOST') ?: getenv('DB_HOST')) {
             $this->default['hostname'] = $host;
         }
-        if ($user = getenv('MYSQLUSER') ?: getenv('DB_USER') ?: 'root') {
+        if ($user = getenv('MYSQLUSER') ?: getenv('DB_USER')) {
             $this->default['username'] = $user;
         }
-        if ($pass = getenv('MYSQLPASSWORD') ?: getenv('DB_PASS') ?: 'root_password') {
+        if ($pass = getenv('MYSQLPASSWORD') ?: getenv('DB_PASS')) {
             $this->default['password'] = $pass;
         }
-        if ($db = getenv('MYSQLDATABASE') ?: getenv('DB_NAME') ?: 'db_chege_photos') {
+        if ($db = getenv('MYSQLDATABASE') ?: getenv('DB_NAME')) {
             $this->default['database'] = $db;
         }
         if ($port = getenv('MYSQLPORT') ?: getenv('DB_PORT')) {

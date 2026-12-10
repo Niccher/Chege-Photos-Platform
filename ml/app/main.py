@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import contextvars
+import json
 import logging
+import re
 import time
+import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 from fastapi import FastAPI
 from starlette.requests import Request
@@ -28,16 +33,58 @@ from app.ml import clustering as ml_clustering
 from app.services.scan import cleanup_stale_scans
 import app.models.db  # noqa: F401 — register models on Base before init_db()
 
-logging.basicConfig(
-    level=getattr(logging, settings.log_level.upper(), logging.INFO),
-    format="%(asctime)s  %(levelname)-8s  %(name)s  %(message)s",
-)
+request_id_ctx: contextvars.ContextVar[str] = contextvars.ContextVar("request_id", default="-")
+_REQ_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
+
+
+class _RequestIdFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.request_id = request_id_ctx.get("-")
+        return True
+
+
+class _JsonLogFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        payload = {
+            "ts": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "req": getattr(record, "request_id", "-"),
+            "msg": record.getMessage(),
+        }
+        if record.exc_info:
+            payload["exc"] = self.formatException(record.exc_info)
+        return json.dumps(payload, ensure_ascii=False)
+
+
+def _configure_logging() -> None:
+    root_logger = logging.getLogger()
+    level = getattr(logging, settings.log_level.upper(), logging.INFO)
+    root_logger.setLevel(level)
+
+    handler = logging.StreamHandler()
+    handler.addFilter(_RequestIdFilter())
+    if settings.log_format.lower() == "json":
+        handler.setFormatter(_JsonLogFormatter())
+    else:
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s  %(levelname)-8s  [req=%(request_id)s]  %(name)s  %(message)s")
+        )
+
+    root_logger.handlers.clear()
+    root_logger.addHandler(handler)
+
+
+_configure_logging()
 log = logging.getLogger("ml_chege_photos")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     log.info("Starting ML Chege Photos service ...")
+
+    if not settings.ml_api_key:
+        raise RuntimeError("ML_API_KEY must be set in the environment before starting the ML service.")
 
     app.state.models_loaded = False
     app.state.qdrant_ready = False
@@ -110,6 +157,9 @@ app = FastAPI(
     description="Face detection, embedding, clustering, and attribute classification service.",
     version="0.2.0",
     lifespan=lifespan,
+    docs_url="/docs" if settings.ml_enable_docs else None,
+    redoc_url="/redoc" if settings.ml_enable_docs else None,
+    openapi_url="/openapi.json" if settings.ml_enable_docs else None,
 )
 
 
@@ -121,8 +171,13 @@ async def log_request_lifecycle(request: Request, call_next):
     client_ip = request.client.host if request.client else "unknown"
     is_probe = path in ("/health", "/", "/metrics")
 
+    incoming_req_id = (request.headers.get("X-Request-ID") or "").strip()
+    req_id = incoming_req_id if _REQ_ID_RE.match(incoming_req_id) else uuid.uuid4().hex[:16]
+    token = request_id_ctx.set(req_id)
+
     try:
         response: Response = await call_next(request)
+        response.headers["X-Request-ID"] = req_id
         duration_ms = (time.perf_counter() - start_time) * 1000
 
         # Suppress repetitive healthy probes to avoid log bloat, but log if slow (>250ms)
@@ -143,6 +198,8 @@ async def log_request_lifecycle(request: Request, call_next):
             method, path, duration_ms, client_ip, exc
         )
         raise
+    finally:
+        request_id_ctx.reset(token)
 
 @app.get("/health", tags=["health"])
 def root_health():

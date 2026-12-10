@@ -18,8 +18,8 @@ def _get_s3_client():
     from botocore.config import Config
 
     endpoint = settings.effective_s3_endpoint or "http://minio:9000"
-    access_key = settings.effective_s3_access_key or "minio_admin"
-    secret_key = settings.effective_s3_secret_key or "minio_password123"
+    access_key = settings.effective_s3_access_key or ""
+    secret_key = settings.effective_s3_secret_key or ""
     region = getattr(settings, "s3_region", "us-east-1")
 
     return boto3.client(

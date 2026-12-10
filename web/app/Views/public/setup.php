@@ -123,20 +123,20 @@ docker compose ps</pre>
                 <tr>
                     <td><strong>MySQL 8.4 Relational DB</strong></td>
                     <td><code>3306</code></td>
-                    <td>TCP</td>
-                    <td>Database: <code>db_chege_photos</code> / Root: <code>root_password</code></td>
+                    <td>TCP (localhost)</td>
+                    <td>Database: <code>db_chege_photos</code> (credentials configured in <code>.env</code>)</td>
                 </tr>
                 <tr>
                     <td><strong>MinIO S3 Object Storage</strong></td>
                     <td><code>9000</code> / <code>9001</code></td>
-                    <td>HTTP</td>
-                    <td><code>http://localhost:9001</code> (Web Console: <code>minio_admin</code> / <code>minio_password123</code>)</td>
+                    <td>HTTP (localhost)</td>
+                    <td><code>http://127.0.0.1:9001</code> (Web Console — credentials configured in <code>.env</code>)</td>
                 </tr>
                 <tr>
                     <td><strong>Dozzle Visual Logs</strong></td>
                     <td><code>8888</code></td>
-                    <td>HTTP</td>
-                    <td><code>http://localhost:8888</code> (Real-time split-screen container logs)</td>
+                    <td>HTTPS / localhost</td>
+                    <td><code>https://chegephotos.local/logs</code> (Basic Auth) or <code>http://127.0.0.1:8888</code></td>
                 </tr>
                 <tr>
                     <td><strong>Redis 7 Queue & Cache</strong></td>

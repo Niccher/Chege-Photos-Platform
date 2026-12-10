@@ -160,25 +160,25 @@
                     var statusBadge = t.is_used
                          ? '<span class="badge bg-secondary bg-opacity-25 text-secondary">Used</span>'
                          : '<span class="badge bg-success bg-opacity-25 text-success">Active / Unused</span>';
-                    var usedAt = t.used_at ? new Date(t.used_at).toLocaleString() : '—';
-                    var deviceInfo = t.device_name ? (t.device_name + '<br><small class="text-muted">' + (t.device_id || '') + '</small>') : '—';
+                    var usedAt = t.used_at ? escapeHtml(new Date(t.used_at).toLocaleString()) : '—';
+                    var deviceInfo = t.device_name ? (escapeHtml(t.device_name) + '<br><small class="text-muted">' + escapeHtml(t.device_id || '') + '</small>') : '—';
                     var scopesBadge = '';
                     if (t.scopes) {
                         try {
                             var parsed = JSON.parse(t.scopes);
                             if (Array.isArray(parsed)) {
                                 parsed.forEach(function(s) {
-                                    scopesBadge += '<span class="badge bg-info bg-opacity-10 text-info me-1 small">' + s + '</span>';
+                                    scopesBadge += '<span class="badge bg-info bg-opacity-10 text-info me-1 small">' + escapeHtml(s) + '</span>';
                                 });
                             }
                         } catch(e) {}
                     }
-                    var descriptionCell = (t.description || '—') + (scopesBadge ? '<br><small class="text-muted">' + scopesBadge + '</small>' : '');
+                    var descriptionCell = escapeHtml(t.description || '—') + (scopesBadge ? '<br><small class="text-muted">' + scopesBadge + '</small>' : '');
                     var revokeBtn = t.is_used
                          ? ''
-                         : '<button class="btn btn-outline-danger btn-sm" onclick="revokeToken(' + t.id + ')" title="Revoke pairing code"><i class="bi bi-trash"></i></button>';
+                         : '<button class="btn btn-outline-danger btn-sm" onclick="revokeToken(' + Number(t.id) + ')" title="Revoke pairing code"><i class="bi bi-trash"></i></button>';
                     html += '<tr>' +
-                        '<td><code>' + t.token + '</code></td>' +
+                        '<td><code>' + escapeHtml(t.token) + '</code></td>' +
                         '<td>' + descriptionCell + '</td>' +
                         '<td>' + statusBadge + '</td>' +
                         '<td class="small">' + usedAt + '</td>' +
@@ -199,19 +199,19 @@
                     var scopesList = '';
                     if (d.scopes && Array.isArray(d.scopes)) {
                         d.scopes.forEach(function(s) {
-                            scopesList += '<span class="badge bg-primary bg-opacity-10 text-primary me-1">' + s + '</span>';
+                            scopesList += '<span class="badge bg-primary bg-opacity-10 text-primary me-1">' + escapeHtml(s) + '</span>';
                         });
                     }
-                    var lastActive = d.last_used_at ? new Date(d.last_used_at).toLocaleString() : 'Just now';
-                    var firstLinked = d.created_at ? new Date(d.created_at).toLocaleString() : '—';
+                    var lastActive = d.last_used_at ? escapeHtml(new Date(d.last_used_at).toLocaleString()) : 'Just now';
+                    var firstLinked = d.created_at ? escapeHtml(new Date(d.created_at).toLocaleString()) : '—';
                     
                     var actions = '<div class="btn-group">' +
-                        '<button class="btn btn-sm btn-outline-primary btn-specs-device" data-index="' + idx + '" title="View Device Specs"><i class="bi bi-cpu me-1"></i> Specs</button>' +
-                        '<button class="btn btn-sm btn-outline-danger" onclick="revokeDevice(' + d.id + ')" title="Log out / Revoke device"><i class="bi bi-box-arrow-right me-1"></i> Log Out</button>' +
+                        '<button class="btn btn-sm btn-outline-primary btn-specs-device" data-index="' + Number(idx) + '" title="View Device Specs"><i class="bi bi-cpu me-1"></i> Specs</button>' +
+                        '<button class="btn btn-sm btn-outline-danger" onclick="revokeDevice(' + Number(d.id) + ')" title="Log out / Revoke device"><i class="bi bi-box-arrow-right me-1"></i> Log Out</button>' +
                         '</div>';
                     
                     devHtml += '<tr>' +
-                        '<td><div class="fw-bold"><i class="bi bi-phone text-success me-1"></i>' + d.name + '</div><span class="badge bg-secondary text-white font-monospace mt-1">' + (d.os_version ? 'Android ' + d.os_version : 'Web App') + '</span></td>' +
+                        '<td><div class="fw-bold"><i class="bi bi-phone text-success me-1"></i>' + escapeHtml(d.name) + '</div><span class="badge bg-secondary text-white font-monospace mt-1">' + (d.os_version ? 'Android ' + escapeHtml(d.os_version) : 'Web App') + '</span></td>' +
                         '<td>' + (scopesList || '<span class="badge bg-secondary">none</span>') + '</td>' +
                         '<td class="small">' + firstLinked + '</td>' +
                         '<td class="small">' + lastActive + '</td>' +
@@ -229,16 +229,16 @@
         $('#tokenSpecsDeviceName').text(d.name || 'Device Specifications');
         
         var rows = [
-            { icon: 'bi-phone text-primary', label: 'Device Model / Name', val: d.name || 'N/A' },
-            { icon: 'bi-android2 text-success', label: 'Operating System', val: (d.os_version ? 'Android ' + d.os_version : 'Web App') },
-            { icon: 'bi-aspect-ratio text-info', label: 'Screen Metrics', val: d.screen_metrics || 'N/A (Browser Client)' },
-            { icon: 'bi-cpu text-warning', label: 'Kernel / Architecture', val: d.kernel_version || 'N/A' },
-            { icon: 'bi-translate text-secondary', label: 'System Locale', val: d.locale || 'N/A' },
-            { icon: 'bi-clock-history text-secondary', label: 'Timezone', val: d.timezone || 'N/A' },
-            { icon: 'bi-fingerprint text-danger', label: 'Device UUID', val: d.device_uuid ? '<code>' + d.device_uuid + '</code>' : 'N/A' },
-            { icon: 'bi-fingerprint text-danger', label: 'Device ID', val: d.device_id ? '<code>' + d.device_id + '</code>' : 'N/A' },
-            { icon: 'bi-calendar-plus text-primary', label: 'Linked On', val: d.created_at ? new Date(d.created_at).toLocaleString() : 'N/A' },
-            { icon: 'bi-activity text-success', label: 'Last Active', val: d.last_used_at ? new Date(d.last_used_at).toLocaleString() : 'Active' }
+            { icon: 'bi-phone text-primary', label: 'Device Model / Name', val: escapeHtml(d.name || 'N/A') },
+            { icon: 'bi-android2 text-success', label: 'Operating System', val: (d.os_version ? 'Android ' + escapeHtml(d.os_version) : 'Web App') },
+            { icon: 'bi-aspect-ratio text-info', label: 'Screen Metrics', val: escapeHtml(d.screen_metrics || 'N/A (Browser Client)') },
+            { icon: 'bi-cpu text-warning', label: 'Kernel / Architecture', val: escapeHtml(d.kernel_version || 'N/A') },
+            { icon: 'bi-translate text-secondary', label: 'System Locale', val: escapeHtml(d.locale || 'N/A') },
+            { icon: 'bi-clock-history text-secondary', label: 'Timezone', val: escapeHtml(d.timezone || 'N/A') },
+            { icon: 'bi-fingerprint text-danger', label: 'Device UUID', val: d.device_uuid ? '<code>' + escapeHtml(d.device_uuid) + '</code>' : 'N/A' },
+            { icon: 'bi-fingerprint text-danger', label: 'Device ID', val: d.device_id ? '<code>' + escapeHtml(d.device_id) + '</code>' : 'N/A' },
+            { icon: 'bi-calendar-plus text-primary', label: 'Linked On', val: d.created_at ? escapeHtml(new Date(d.created_at).toLocaleString()) : 'N/A' },
+            { icon: 'bi-activity text-success', label: 'Last Active', val: d.last_used_at ? escapeHtml(new Date(d.last_used_at).toLocaleString()) : 'Active' }
         ];
 
         var tbodyHtml = '';

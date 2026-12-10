@@ -207,20 +207,49 @@ class ApiController extends BaseController
                     break;
             }
 
-            $photos = $query->findAll();
+            [$limit, $offset] = $this->getPaginationParams();
+            $photos = $query->findAll($limit + 1, $offset);
+            $hasMore = count($photos) > $limit;
+            if ($hasMore) {
+                $photos = array_slice($photos, 0, $limit);
+            }
 
             $photos = array_map([$this, 'formatPhotoForApi'], $photos);
 
             return $this->response->setJSON([
-                'status' => 'success',
-                'photos' => $photos
+                'status'     => 'success',
+                'photos'     => $photos,
+                'pagination' => [
+                    'limit'    => $limit,
+                    'offset'   => $offset,
+                    'returned' => count($photos),
+                    'has_more' => $hasMore,
+                ],
             ]);
         } catch (\Throwable $e) {
+            log_message('error', '[ApiController::index] ' . $e->getMessage());
             return $this->response->setJSON([
-                'status' => 'error',
-                'message' => $e->getMessage()
+                'status'  => 'error',
+                'message' => ENVIRONMENT === 'production' ? 'Internal server error' : $e->getMessage(),
             ])->setStatusCode(500);
         }
+    }
+
+    /**
+     * Parse optional ?limit=&offset= query params (default 200, max 500).
+     *
+     * @return array{0: int, 1: int}
+     */
+    private function getPaginationParams(): array
+    {
+        $rawLimit  = $this->request->getGet('limit');
+        $rawOffset = $this->request->getGet('offset');
+
+        $limit  = ($rawLimit !== null && $rawLimit !== '') ? (int) $rawLimit : 200;
+        $limit  = max(1, min(500, $limit));
+        $offset = ($rawOffset !== null && $rawOffset !== '') ? max(0, (int) $rawOffset) : 0;
+
+        return [$limit, $offset];
     }
 
     /**
@@ -271,12 +300,14 @@ class ApiController extends BaseController
                 return $this->response->setJSON(['status' => 'error', 'message' => 'Album not found'])->setStatusCode(404);
             }
 
+            [$limit, $offset] = $this->getPaginationParams();
+
             if (! empty($album['is_smart'])) {
                 $rules      = \App\Libraries\SmartAlbumRules::fromJson($album['smart_rules'] ?? null);
                 $photoModel = new \App\Models\PhotoModel();
                 $photoModel->where('user_id', $userId)->where('is_vault', 0);
                 \App\Libraries\SmartAlbumRules::apply($photoModel, $rules);
-                $photos = $photoModel->orderBy('taken_at', 'DESC')->findAll();
+                $photos = $photoModel->orderBy('taken_at', 'DESC')->findAll($limit + 1, $offset);
             } else {
                 $db     = \Config\Database::connect();
                 $photos = $db->table('tbl_album_photos')
@@ -286,15 +317,28 @@ class ApiController extends BaseController
                     ->where('tbl_photos.user_id', $userId)
                     ->where('tbl_photos.is_archived', false)
                     ->where('tbl_photos.is_vault', 0)
+                    ->where('tbl_photos.deleted_at IS NULL', null, false)
                     ->orderBy('tbl_photos.taken_at', 'DESC')
+                    ->limit($limit + 1, $offset)
                     ->get()->getResultArray();
+            }
+
+            $hasMore = count($photos) > $limit;
+            if ($hasMore) {
+                $photos = array_slice($photos, 0, $limit);
             }
 
             $photos = array_map([$this, 'formatPhotoForApi'], $photos);
 
             return $this->response->setJSON([
-                'status' => 'success',
-                'photos' => $photos,
+                'status'     => 'success',
+                'photos'     => $photos,
+                'pagination' => [
+                    'limit'    => $limit,
+                    'offset'   => $offset,
+                    'returned' => count($photos),
+                    'has_more' => $hasMore,
+                ],
             ]);
         } catch (\Throwable $e) {
             return $this->response->setJSON(['status' => 'error', 'message' => $e->getMessage()])->setStatusCode(500);
@@ -334,7 +378,7 @@ class ApiController extends BaseController
 
             $seenIds = [];
             $baseQuery = function() use ($photoModel, $userId, $excludedPhotoIds) {
-                $q = $photoModel->where('user_id', $userId)->where('is_archived', false);
+                $q = $photoModel->where('user_id', $userId)->where('is_archived', false)->where('is_vault', 0);
                 if (!empty($excludedPhotoIds)) {
                     $q->whereNotIn('id', $excludedPhotoIds);
                 }
@@ -501,13 +545,24 @@ class ApiController extends BaseController
                 if ($field !== 'is_archived') $query->where('is_archived', false);
             }
 
-            $photos = $query->orderBy('taken_at', 'DESC')->findAll();
+            [$limit, $offset] = $this->getPaginationParams();
+            $photos = $query->orderBy('taken_at', 'DESC')->findAll($limit + 1, $offset);
+            $hasMore = count($photos) > $limit;
+            if ($hasMore) {
+                $photos = array_slice($photos, 0, $limit);
+            }
 
             $photos = array_map([$this, 'formatPhotoForApi'], $photos);
 
             return $this->response->setJSON([
-                'status' => 'success',
-                'photos' => $photos
+                'status'     => 'success',
+                'photos'     => $photos,
+                'pagination' => [
+                    'limit'    => $limit,
+                    'offset'   => $offset,
+                    'returned' => count($photos),
+                    'has_more' => $hasMore,
+                ],
             ]);
         } catch (\Throwable $e) {
             return $this->response->setJSON(['status' => 'error', 'message' => $e->getMessage()])->setStatusCode(500);
@@ -544,6 +599,7 @@ class ApiController extends BaseController
                 if (!empty($hashList)) {
                     $matched = $photoModel->select('file_hash')
                         ->where('user_id', $userId)
+                        ->where('is_vault', 0)
                         ->whereIn('file_hash', $hashList)
                         ->findAll();
                     $existing = array_values(array_unique(array_column($matched, 'file_hash')));
@@ -567,6 +623,7 @@ class ApiController extends BaseController
 
             $existing = $photoModel->where('file_hash', $sha256)
                                   ->where('user_id', $userId)
+                                  ->where('is_vault', 0)
                                   ->first();
 
             if ($existing) {

@@ -722,8 +722,8 @@ async def cluster_faces(
         pinned_confirm_rows = db.execute(
             text(
                 "SELECT fa.face_encoding_id, fa.person_id "
-                "FROM face_annotation fa "
-                "JOIN face_encoding fe ON fa.face_encoding_id = fe.id "
+                "FROM tbl_face_annotations fa "
+                "JOIN tbl_face_encodings fe ON fa.face_encoding_id = fe.id "
                 "JOIN tbl_photos ph ON fe.photo_id = ph.id "
                 "WHERE fa.action = 'confirm' AND ph.user_id = :uid"
             ),
@@ -733,7 +733,7 @@ async def cluster_faces(
         pinned_confirm_rows = db.execute(
             text(
                 "SELECT fa.face_encoding_id, fa.person_id "
-                "FROM face_annotation fa WHERE fa.action = 'confirm'"
+                "FROM tbl_face_annotations fa WHERE fa.action = 'confirm'"
             )
         ).fetchall()
     pinned_face_ids: dict[int, int] = {r[0]: r[1] for r in pinned_confirm_rows}
@@ -743,8 +743,8 @@ async def cluster_faces(
         reject_rows = db.execute(
             text(
                 "SELECT fa.face_encoding_id, fa.person_id "
-                "FROM face_annotation fa "
-                "JOIN face_encoding fe ON fa.face_encoding_id = fe.id "
+                "FROM tbl_face_annotations fa "
+                "JOIN tbl_face_encodings fe ON fa.face_encoding_id = fe.id "
                 "JOIN tbl_photos ph ON fe.photo_id = ph.id "
                 "WHERE fa.action = 'reject' AND ph.user_id = :uid"
             ),
@@ -754,7 +754,7 @@ async def cluster_faces(
         reject_rows = db.execute(
             text(
                 "SELECT fa.face_encoding_id, fa.person_id "
-                "FROM face_annotation fa WHERE fa.action = 'reject'"
+                "FROM tbl_face_annotations fa WHERE fa.action = 'reject'"
             )
         ).fetchall()
     # Maps face_encoding_id -> set of forbidden person_ids
@@ -776,9 +776,9 @@ async def cluster_faces(
     if user_id is not None:
         unlocked_rows = db.execute(
             text(
-                "SELECT fe.qdrant_point_id, fe.id FROM face_encoding fe "
+                "SELECT fe.qdrant_point_id, fe.id FROM tbl_face_encodings fe "
                 "JOIN tbl_photos ph ON fe.photo_id = ph.id "
-                "LEFT JOIN person p ON fe.person_id = p.id "
+                "LEFT JOIN tbl_people p ON fe.person_id = p.id "
                 "WHERE ph.user_id = :uid AND (fe.person_id IS NULL OR p.name IS NULL OR p.name = '')"
             ),
             {"uid": user_id}
@@ -786,8 +786,8 @@ async def cluster_faces(
     else:
         unlocked_rows = db.execute(
             text(
-                "SELECT fe.qdrant_point_id, fe.id FROM face_encoding fe "
-                "LEFT JOIN person p ON fe.person_id = p.id "
+                "SELECT fe.qdrant_point_id, fe.id FROM tbl_face_encodings fe "
+                "LEFT JOIN tbl_people p ON fe.person_id = p.id "
                 "WHERE (fe.person_id IS NULL OR p.name IS NULL OR p.name = '')"
             )
         ).fetchall()
@@ -866,28 +866,25 @@ async def cluster_faces(
     if user_id is not None:
         db.execute(
             text(
-                "UPDATE face_encoding fe "
+                "UPDATE tbl_face_encodings fe "
                 "JOIN tbl_photos ph ON fe.photo_id = ph.id "
-                "JOIN person p ON fe.person_id = p.id "
+                "JOIN tbl_people p ON fe.person_id = p.id "
                 "SET fe.person_id = NULL "
                 "WHERE ph.user_id = :uid AND (p.name IS NULL OR p.name = '')"
             ),
             {"uid": user_id}
         )
-        try:
-            db.execute(
-                text(
-                    "DELETE p FROM person p "
-                    "WHERE (p.name IS NULL OR p.name = '') "
-                    "AND (p.user_id = :uid OR p.user_id IS NULL)"
-                ),
-                {"uid": user_id}
-            )
-        except Exception:
-            db.execute(text("DELETE FROM person WHERE name IS NULL OR name = ''"))
+        db.execute(
+            text(
+                "DELETE p FROM tbl_people p "
+                "WHERE (p.name IS NULL OR p.name = '') "
+                "AND (p.user_id = :uid OR p.user_id IS NULL)"
+            ),
+            {"uid": user_id}
+        )
     else:
-        db.execute(text("UPDATE face_encoding fe JOIN person p ON fe.person_id = p.id SET fe.person_id = NULL WHERE p.name IS NULL OR p.name = ''"))
-        db.execute(text("DELETE FROM person WHERE name IS NULL OR name = ''"))
+        db.execute(text("UPDATE tbl_face_encodings fe JOIN tbl_people p ON fe.person_id = p.id SET fe.person_id = NULL WHERE p.name IS NULL OR p.name = ''"))
+        db.execute(text("DELETE FROM tbl_people WHERE name IS NULL OR name = ''"))
     db.commit()
 
     result    = ml_clustering.run_hdbscan(filtered_vectors, min_cluster_size, min_samples)
@@ -961,7 +958,7 @@ def autotune_clustering(
     Analyzes existing face vectors in Qdrant and determines the mathematically
     optimal HDBSCAN hyperparameters using Silhouette Analysis and noise balance.
     """
-    vectors, _ = ml_clustering.get_all_face_vectors()
+    vectors, _ = ml_clustering.scroll_all_vectors(get_qdrant(), settings.qdrant_collection)
     if not vectors:
         return {
             "status": "empty",
@@ -988,7 +985,7 @@ def simulate_clustering(
     Runs a dry-run HDBSCAN clustering pass on current face vectors without modifying MySQL or Qdrant.
     Returns projected Person clusters, noise count, and Silhouette quality score.
     """
-    vectors, _ = ml_clustering.get_all_face_vectors()
+    vectors, _ = ml_clustering.scroll_all_vectors(get_qdrant(), settings.qdrant_collection)
     n = len(vectors)
     if n == 0:
         return {

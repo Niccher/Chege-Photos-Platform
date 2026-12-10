@@ -209,10 +209,7 @@ fi
 
 # ── 4. Write / Patch .env ─────────────────────────────────────
 section "4. Writing .env Configuration"
-if [ ! -f ".env" ]; then
-    [ -f ".env.example" ] && cp .env.example .env && log "Created .env from .env.example" \
-        || err ".env missing and no .env.example found — cannot continue"
-fi
+bash scripts/init-env.sh --env-file .env --template .env.example
 
 get_env() {
     local K="$1" DEFAULT="$2"
@@ -225,13 +222,25 @@ set_env() {
     local K="$1"
     local V
     V=$(echo "$2" | head -n1 | tr -d '\r\n')
-    if grep -q "^${K}=" .env 2>/dev/null; then
-        sed -i "s|^${K}=.*|${K}=${V}|g" .env
-    elif grep -q "^${K} *=" .env 2>/dev/null; then
-        sed -i "s|^${K} *=.*|${K} = ${V}|g" .env
-    else
-        echo "${K}=${V}" >> .env
-    fi
+    python3 - "$K" "$V" <<'PYSET'
+import sys
+from pathlib import Path
+k, v = sys.argv[1], sys.argv[2]
+p = Path(".env")
+lines = p.read_text(encoding="utf-8").splitlines() if p.exists() else []
+out, done = [], False
+for line in lines:
+    s = line.strip()
+    if not s.startswith("#") and s.startswith(f"{k}="):
+        if not done:
+            out.append(f"{k}={v}")
+            done = True
+    else:
+        out.append(line)
+if not done:
+    out.append(f"{k}={v}")
+p.write_text("\n".join(out) + "\n", encoding="utf-8")
+PYSET
 }
 
 WEB_PORT=$(get_env "WEB_PORT" "80")
@@ -239,14 +248,14 @@ ML_PORT=$(get_env "ML_PORT" "8000")
 DB_PORT=$(get_env "DB_PORT" "3306")
 DB_NAME=$(get_env "DB_NAME" "db_chege_photos")
 DB_USER=$(get_env "DB_USER" "root")
-DB_ROOT_PASSWORD=$(get_env "DB_ROOT_PASSWORD" "root_password")
+DB_ROOT_PASSWORD=$(get_env "DB_ROOT_PASSWORD" "")
 REDIS_PORT=$(get_env "REDIS_PORT" "6379")
 QDRANT_HTTP_PORT=$(get_env "QDRANT_HTTP_PORT" "6333")
 QDRANT_GRPC_PORT=$(get_env "QDRANT_GRPC_PORT" "6334")
 MINIO_PORT=$(get_env "MINIO_PORT" "9000")
 MINIO_CONSOLE_PORT=$(get_env "MINIO_CONSOLE_PORT" "9001")
-MINIO_ROOT_USER=$(get_env "MINIO_ROOT_USER" "minio_admin")
-MINIO_ROOT_PASSWORD=$(get_env "MINIO_ROOT_PASSWORD" "minio_password123")
+MINIO_ROOT_USER=$(get_env "MINIO_ROOT_USER" "chege_minio_admin")
+MINIO_ROOT_PASSWORD=$(get_env "MINIO_ROOT_PASSWORD" "")
 DOZZLE_PORT=$(get_env "DOZZLE_PORT" "8888")
 DOZZLE_AUTH_PROVIDER=$(get_env "DOZZLE_AUTH_PROVIDER" "")
 DOZZLE_USERS=$(get_env "DOZZLE_USERS" "")
@@ -615,21 +624,17 @@ if [[ "$FINAL_WEB" =~ ^(200|301|302|307|403)$ ]]; then
     echo -e "  ${BOLD}ML API Swagger Docs  :${RESET}  http://${DETECTED_IP}:${ML_PORT}/docs"
     echo -e "  ${BOLD}ML Health Probe      :${RESET}  http://${DETECTED_IP}:${ML_PORT}/health"
     echo -e "  ${BOLD}Qdrant Web Console   :${RESET}  http://${DETECTED_IP}:${QDRANT_HTTP_PORT}/dashboard"
-    echo -e "  ${BOLD}MinIO S3 API         :${RESET}  http://${DETECTED_IP}:${MINIO_PORT}"
-    echo -e "  ${BOLD}MinIO Web Console    :${RESET}  http://${DETECTED_IP}:${MINIO_CONSOLE_PORT}  (User: ${YELLOW}${MINIO_ROOT_USER}${RESET} / Pass: ${YELLOW}${MINIO_ROOT_PASSWORD}${RESET})"
-    if [ "$DOZZLE_AUTH_PROVIDER" = "simple" ] && [ -n "$DOZZLE_USERS" ]; then
-        echo -e "  ${BOLD}Dozzle Visual Logs   :${RESET}  http://${DETECTED_IP}:${DOZZLE_PORT}  (Auth: ${GREEN}Enabled${RESET})"
-    else
-        echo -e "  ${BOLD}Dozzle Visual Logs   :${RESET}  http://${DETECTED_IP}:${DOZZLE_PORT}  (Auth: ${YELLOW}Unauthenticated / SSH Tunnel Recommended${RESET})"
-    fi
+    echo -e "  ${BOLD}MinIO S3 API         :${RESET}  http://127.0.0.1:${MINIO_PORT}"
+    echo -e "  ${BOLD}MinIO Web Console    :${RESET}  http://127.0.0.1:${MINIO_CONSOLE_PORT}  (User: ${YELLOW}${MINIO_ROOT_USER}${RESET} / Pass: see .env)"
+    echo -e "  ${BOLD}Dozzle Visual Logs   :${RESET}  https://chegephotos.local/logs  (HTTPS Caddy Basic Auth) or http://127.0.0.1:${DOZZLE_PORT}"
     echo -e "  ${BOLD}Host CLI Diagnostic  :${RESET}  bash scripts/logs.sh  (--errors | --dump | <service>)"
-    echo -e "  ${BOLD}Redis Cache Server   :${RESET}  localhost:${REDIS_PORT}"
-    echo -e "  ${BOLD}MySQL 8.4 Relational :${RESET}  localhost:${DB_PORT}"
+    echo -e "  ${BOLD}Redis Cache Server   :${RESET}  127.0.0.1:${REDIS_PORT}"
+    echo -e "  ${BOLD}MySQL 8.4 Relational :${RESET}  127.0.0.1:${DB_PORT}"
     echo ""
     echo -e "${BOLD}Android Companion Client Pairing:${RESET}"
     echo -e "  - Android Emulator Base URL : ${GREEN}http://10.0.2.2${RESET} (port ${WEB_PORT})"
     echo -e "  - Physical Phone LAN URL    : ${GREEN}http://${DETECTED_IP}${RESET} (port ${WEB_PORT})"
-    echo -e "  - Default Admin Credentials : ${YELLOW}admin@example.com${RESET} / ${YELLOW}admin_password${RESET}"
+    echo -e "  - Admin Credentials         : ${YELLOW}see .env (ADMIN_EMAIL / ADMIN_PASSWORD)${RESET}"
     echo ""
     finish_deployment
 

@@ -56,7 +56,7 @@ def get_model_inventory() -> list[dict]:
 
     face_loaded = get_model_status()
     yolo_loaded = object_detection._net is not None
-    clip_loaded = semantic_search._clip_model is not None
+    clip_loaded = semantic_search._siglip_model is not None
     try:
         from app.ml import nsfw
         nsfw_loaded = nsfw._cached_detector is not None
@@ -212,7 +212,7 @@ def ensure_all_models_ready() -> dict[str, bool]:
     status = {
         "insightface": get_model_status(),
         "yolov8n": object_detection._net is not None,
-        "clip": semantic_search._clip_model is not None,
+        "clip": semantic_search._siglip_model is not None,
         "nsfw": nsfw_loaded,
     }
 
@@ -247,7 +247,7 @@ def ensure_all_models_ready() -> dict[str, bool]:
         gc.collect()
         try:
             semantic_search.load_clip_model()
-            status["clip"] = semantic_search._clip_model is not None
+            status["clip"] = semantic_search._siglip_model is not None
             log.info("CLIP successfully loaded.")
         except Exception as exc:
             log.error("Failed to load CLIP: %s", exc)

@@ -1,3 +1,14 @@
+function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+window.escapeHtml = escapeHtml;
+
 function showToast(message, type = 'dark') {
     const el = document.getElementById('liveToast');
     if (!el) return;
@@ -124,19 +135,23 @@ $(document).ready(function () {
             const hasGpsIcon = locationStr ? '<i class="bi bi-geo-alt-fill text-info" title="Geotagged"></i>' : '';
             const badgeClass = isBadgesEnabled ? 'd-flex' : 'd-none';
 
+            const safeFilename = escapeHtml(photo.filename);
+            const safeFullUrl  = escapeHtml(baseUrl + photo.path);
+            const safeThumbUrl = escapeHtml(baseUrl + photo.thumbnail_path);
+
             const photoHtml = `
                 <div class="photo-item" 
                      draggable="true"
-                     data-id="${photo.id}" 
-                     data-full="${baseUrl + photo.path}"
-                     data-filename="${photo.filename}"
+                     data-id="${Number(photo.id)}" 
+                     data-full="${safeFullUrl}"
+                     data-filename="${safeFilename}"
                      data-size="${(photo.size / 1024 / 1024).toFixed(2)} MB"
-                     data-dimensions="${photo.width ? photo.width + ' x ' + photo.height : 'Video'}"
-                     data-date="${new Date(photo.taken_at).toLocaleString('en-US', { month: 'short', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}"
+                     data-dimensions="${photo.width ? Number(photo.width) + ' x ' + Number(photo.height) : 'Video'}"
+                     data-date="${escapeHtml(new Date(photo.taken_at).toLocaleString('en-US', { month: 'short', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}"
                      data-favorite="${isFav}"
                      data-type="${photo.mime_type.startsWith('video/') ? 'video' : 'image'}"
-                     data-exif-b64="${exifB64}"
-                     data-location="${locationStr}">
+                     data-exif-b64="${escapeHtml(exifB64)}"
+                     data-location="${escapeHtml(locationStr)}">
                     <div class="selection-overlay d-none position-absolute top-0 start-0 w-100 h-100 flex-row align-items-start justify-content-end p-2" style="z-index: 10; background: rgba(0,0,0,0.1);">
                         <div class="selection-check d-flex align-items-center justify-content-center bg-white rounded-circle shadow-sm" style="width: 24px; height: 24px; cursor: pointer; border: 2px solid #1a73e8; color: #1a73e8;">
                             <i class="bi bi-check-lg d-none"></i>
@@ -144,9 +159,9 @@ $(document).ready(function () {
                     </div>
                     ${photo.is_favorite == '1' ? '<div class="position-absolute top-0 start-0 p-2" style="z-index: 5;"><i class="bi bi-heart-fill text-danger shadow-sm"></i></div>' : ''}
                     ${photo.mime_type.startsWith('video/') 
-                        ? `<video src="${baseUrl + photo.path}" class="w-100 h-100 object-fit-cover" muted loop preload="metadata" onmouseover="this.play()" onmouseout="this.pause()"></video>
+                        ? `<video src="${safeFullUrl}" class="w-100 h-100 object-fit-cover" muted loop preload="metadata" onmouseover="this.play()" onmouseout="this.pause()"></video>
                            <div class="position-absolute bottom-0 end-0 p-1 m-1 bg-dark bg-opacity-75 text-white rounded small" style="pointer-events: none;"><i class="bi bi-play-btn me-1"></i>Video</div>`
-                        : `<img src="${baseUrl + photo.thumbnail_path}" alt="${photo.filename}" loading="lazy">`
+                        : `<img src="${safeThumbUrl}" alt="${safeFilename}" loading="lazy">`
                     }
                     <div class="photo-meta-badge position-absolute bottom-0 start-0 end-0 p-1 px-2 ${badgeClass} justify-content-between align-items-center text-white small" style="background: linear-gradient(0deg, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0) 100%); font-size: 0.72rem; z-index: 4; pointer-events: none;">
                         <span class="text-truncate me-1 font-monospace">${mpStr} • ${sizeMb}</span>
@@ -917,7 +932,7 @@ $(document).ready(function () {
 
                 let html = '';
                 manual.forEach(album => {
-                    html += `<button type="button" class="list-group-item list-group-item-action bg-transparent text-white border-secondary small py-2 btn-confirm-add" data-album-id="${album.id}">${album.name}</button>`;
+                    html += `<button type="button" class="list-group-item list-group-item-action bg-transparent text-white border-secondary small py-2 btn-confirm-add" data-album-id="${Number(album.id)}">${escapeHtml(album.name)}</button>`;
                 });
                 $container.html(html);
             }
@@ -1331,7 +1346,7 @@ $(document).ready(function () {
 
                 let html = '';
                 manual.forEach(album => {
-                    html += `<button type="button" class="list-group-item list-group-item-action bg-transparent text-white border-secondary small py-2 btn-confirm-bulk-add" data-album-id="${album.id}">${album.name}</button>`;
+                    html += `<button type="button" class="list-group-item list-group-item-action bg-transparent text-white border-secondary small py-2 btn-confirm-bulk-add" data-album-id="${Number(album.id)}">${escapeHtml(album.name)}</button>`;
                 });
                 $container.html(html);
             }

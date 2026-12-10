@@ -61,6 +61,12 @@ class AddAiCaptionAndAudioTranscriptToPhotos extends Migration
         } catch (\Throwable $e) {
             // Index may already exist
         }
+
+        try {
+            $this->db->query('CREATE OR REPLACE VIEW `photos` AS SELECT * FROM `tbl_photos`');
+        } catch (\Throwable $e) {
+            // Compatibility view may not exist yet on fresh install
+        }
     }
 
     public function down()
@@ -74,6 +80,11 @@ class AddAiCaptionAndAudioTranscriptToPhotos extends Migration
             if ($this->db->fieldExists($col, 'tbl_photos')) {
                 $this->forge->dropColumn('tbl_photos', $col);
             }
+        }
+
+        try {
+            $this->db->query('CREATE OR REPLACE VIEW `photos` AS SELECT * FROM `tbl_photos`');
+        } catch (\Throwable $e) {
         }
     }
 }

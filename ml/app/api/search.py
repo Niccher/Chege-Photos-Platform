@@ -78,17 +78,19 @@ def similar_photos_endpoint(
         if user_id is None:
             from app.database import get_db
             from sqlalchemy import text
+            db_lookup = next(get_db())
             try:
-                db_lookup = next(get_db())
                 p_owner = db_lookup.execute(
-                    text(f"SELECT user_id FROM `{settings.effective_db_name}`.tbl_photos WHERE id = :pid"),
+                    text(f"SELECT user_id FROM `{settings.effective_db_name}`.tbl_photos WHERE id = :pid AND deleted_at IS NULL AND is_vault = 0"),
                     {"pid": photo_id}
                 ).fetchone()
-                db_lookup.close()
                 if p_owner and p_owner[0] is not None:
                     user_id = int(p_owner[0])
-            except Exception:
-                pass
+            finally:
+                db_lookup.close()
+
+        if user_id is None:
+            raise HTTPException(404, f"Photo {photo_id} not found or inaccessible")
 
         # 1. Attempt to fetch pre-computed CLIP vector from Qdrant
         photo_filter = Filter(
@@ -190,7 +192,7 @@ def similar_photos_endpoint(
 def ocr_search_endpoint(
     query: str = Query(..., min_length=1, description="Text snippet to search within photos"),
     limit: int = Query(20, ge=1, le=100),
-    user_id: int | None = Query(None),
+    user_id: int = Query(..., gt=0, description="Required User ID for multi-tenant isolation"),
     db: Session = Depends(get_db),
 ):
     """Search photos containing specific OCR-recognized text."""
@@ -198,19 +200,22 @@ def ocr_search_endpoint(
         from sqlalchemy import text
 
         _db_schema = settings.effective_db_name
+        escaped_query = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
         sql = f"""
             SELECT id, user_id, filename, path, thumbnail_path, ocr_text, taken_at
             FROM `{_db_schema}`.tbl_photos
-            WHERE ocr_text LIKE :pattern
+            WHERE ocr_text LIKE :pattern ESCAPE '\\\\'
+              AND user_id = :uid
+              AND deleted_at IS NULL
+              AND is_vault = 0
+            ORDER BY id DESC LIMIT :limit
         """
-        params = {"pattern": f"%{query}%"}
-        if user_id is not None:
-            sql += " AND user_id = :uid"
-            params["uid"] = user_id
-
-        sql += " ORDER BY id DESC LIMIT :limit"
-        params["limit"] = limit
+        params = {
+            "pattern": f"%{escaped_query}%",
+            "uid": user_id,
+            "limit": limit,
+        }
 
         rows = db.execute(text(sql), params).fetchall()
         results = []

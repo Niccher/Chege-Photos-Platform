@@ -130,12 +130,14 @@ def merge_clusters(source_cluster_id: int, target_cluster_id: int, db: Session) 
     vectors, point_ids = ml_clustering.scroll_all_vectors(qdrant, settings.qdrant_collection)
     persons = db.query(Person).filter(Person.id == target.person_id).first()
     if persons and vectors:
-        face_indices = [i for i, pid in enumerate(point_ids) if any(
-            db.query(FaceEncoding).filter(
-                FaceEncoding.qdrant_point_id == pid,
-                FaceEncoding.person_id == target.person_id,
-            ).first()
-        )]
+        target_point_ids = {
+            row[0]
+            for row in db.query(FaceEncoding.qdrant_point_id).filter(
+                FaceEncoding.person_id == target.person_id
+            ).all()
+            if row[0] is not None
+        }
+        face_indices = [i for i, pid in enumerate(point_ids) if pid in target_point_ids]
         if face_indices:
             cluster_vecs = [vectors[i] for i in face_indices]
             centroid = np.mean(cluster_vecs, axis=0).tolist()

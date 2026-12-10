@@ -455,12 +455,15 @@ document.addEventListener('DOMContentLoaded', function() {
         // Limit rendering to 40 items for smooth scroll performance
         const displayPhotos = visiblePhotos.slice(0, 40);
         displayPhotos.forEach(p => {
+            const safeFilename = escapeHtml(p.filename);
+            const safeThumbUrl = escapeHtml(p.thumb_url);
+            const safeDate     = p.taken_at ? escapeHtml(String(p.taken_at).split(' ')[0]) : '';
             html += `
-                <div class="drawer-photo-card" data-photo-id="${p.id}">
-                    <img src="${p.thumb_url}" alt="${p.filename}" loading="lazy">
+                <div class="drawer-photo-card" data-photo-id="${Number(p.id)}">
+                    <img src="${safeThumbUrl}" alt="${safeFilename}" loading="lazy">
                     <div class="drawer-photo-info">
-                        <div class="text-truncate fw-medium text-light" style="font-size: 0.72rem;">${p.filename}</div>
-                        ${p.taken_at ? `<div class="text-muted" style="font-size: 0.65rem;">${p.taken_at.split(' ')[0]}</div>` : ''}
+                        <div class="text-truncate fw-medium text-light" style="font-size: 0.72rem;">${safeFilename}</div>
+                        ${safeDate ? `<div class="text-muted" style="font-size: 0.65rem;">${safeDate}</div>` : ''}
                     </div>
                 </div>
             `;

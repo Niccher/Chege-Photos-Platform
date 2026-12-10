@@ -21,11 +21,13 @@ def extract_text_from_image(image_input: str | Path | np.ndarray) -> str:
 
     try:
         if isinstance(image_input, (str, Path)):
+            from app.ml.image_io import load_bgr_array
+
             path = Path(image_input)
             if not path.exists() or path.stat().st_size == 0:
                 log.warning("Image path does not exist or is empty: %s", image_input)
                 return ""
-            img = cv2.imread(str(path))
+            img = load_bgr_array(path)
         elif isinstance(image_input, np.ndarray):
             img = image_input
         else:
@@ -51,7 +53,7 @@ def extract_text_from_image(image_input: str | Path | np.ndarray) -> str:
 
         # Run Tesseract with automatic page segmentation mode
         # psm 3: Fully automatic page segmentation, but no OSD
-        raw_text = pytesseract.image_to_string(gray, lang="eng", config="--psm 3")
+        raw_text = pytesseract.image_to_string(gray, lang="eng", config="--psm 3", timeout=30)
 
         # Sanitize whitespace and clean non-printable chars
         cleaned = " ".join(raw_text.split())

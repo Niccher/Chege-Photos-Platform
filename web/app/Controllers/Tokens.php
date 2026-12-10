@@ -12,6 +12,12 @@ class Tokens extends BaseController
         $model  = new AuthTokenModel();
 
         $tokens = $model->where('user_id', $userId)->orderBy('created_at', 'DESC')->findAll();
+        foreach ($tokens as &$tok) {
+            if (! empty($tok['token']) && strlen($tok['token']) === 64) {
+                $tok['token'] = '••••••••';
+            }
+        }
+        unset($tok);
 
         $activeAccessTokens = [];
         $user = auth()->user();
@@ -65,20 +71,30 @@ class Tokens extends BaseController
             $scopes = array_map('trim', $scopesInput);
         }
 
-        $token = $this->generateUniqueToken($model);
-        if (! $token) {
+        $plainToken = $this->generateUniqueToken($model);
+        if (! $plainToken) {
             return $this->response->setJSON(['status' => 'error', 'message' => 'Could not generate unique token.'])->setStatusCode(500);
         }
 
-        $model->save([
+        $tokenHash = hash('sha256', $plainToken);
+        $insertData = [
             'user_id'     => $userId,
-            'token'       => $token,
+            'token'       => $tokenHash,
             'description' => $description,
             'scopes'      => json_encode($scopes),
-        ]);
+        ];
+
+        $db = \Config\Database::connect();
+        if ($db->fieldExists('expires_at', 'tbl_auth_tokens')) {
+            $insertData['expires_at'] = date('Y-m-d H:i:s', time() + 600); // 10-minute pairing TTL
+        }
+
+        $model->save($insertData);
 
         $id = $model->getInsertID();
         $record = $model->find($id);
+        // Return the plaintext 8-char code ONCE on creation; only the SHA-256 hash is stored at rest
+        $record['token'] = $plainToken;
 
         return $this->response->setJSON(['status' => 'success', 'token' => $record]);
     }
@@ -127,27 +143,43 @@ class Tokens extends BaseController
     }
     public function qr($token)
     {
-        $model  = new AuthTokenModel();
-        $record = $model->where('token', $token)->where('user_id', auth()->id())->first();
+        $model     = new AuthTokenModel();
+        $tokenNorm = strtoupper(trim((string) $token));
+        $tokenHash = hash('sha256', $tokenNorm);
+
+        $record = $model->where('user_id', auth()->id())
+            ->groupStart()
+                ->where('token', $tokenHash)
+                ->orWhere('token', $tokenNorm)
+            ->groupEnd()
+            ->first();
 
         if (! $record) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Token not found.');
         }
 
         // Generate QR code as SVG using a minimal pure-PHP approach
-        $svg = $this->generateQrSvg($token);
+        $svg = $this->generateQrSvg($tokenNorm);
 
         return $this->response->setContentType('image/svg+xml')->setBody($svg);
     }
 
     private function generateUniqueToken(AuthTokenModel $model): string
     {
+        // Unambiguous 32-char Base32/alphanumeric alphabet (no 0/O, 1/I): 32^8 = 2^40 (~1.1 trillion)
+        $alphabet    = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+        $maxIndex    = strlen($alphabet) - 1;
         $maxAttempts = 20;
+
         for ($i = 0; $i < $maxAttempts; $i++) {
-            $token = bin2hex(random_bytes(4)); // 8 hex chars
-            $exists = $model->where('token', $token)->first();
+            $token = '';
+            for ($c = 0; $c < 8; $c++) {
+                $token .= $alphabet[random_int(0, $maxIndex)];
+            }
+            $hash = hash('sha256', $token);
+            $exists = $model->where('token', $hash)->first();
             if (! $exists) {
-                return strtoupper($token);
+                return $token;
             }
         }
         return '';

@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     db_host: str = "mysql"
     db_port: int = 3306
     db_user: str = "root"
-    db_password: str = "root_password"
+    db_password: str = ""
     db_name: str = "ml_chege_photos"
 
     # Railway MySQL fallbacks
@@ -296,9 +296,11 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
     log_level: str = "info"
+    log_format: str = "text"  # "text" or "json"
 
     # ── Security ────────────────────────────────────────────────
-    ml_api_key: str = "my_super_secret_shared_token_key_123!"
+    ml_api_key: str = ""
+    ml_enable_docs: bool = False
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
 

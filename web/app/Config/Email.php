@@ -26,19 +26,19 @@ class Email extends BaseConfig
     public string $mailPath = '/usr/sbin/sendmail';
 
     /**
-     * SMTP Server Hostname
+     * SMTP Server Hostname (configured via Admin Settings or SMTP_HOST env var)
      */
-    public string $SMTPHost = 'mail.chegecache.co.ke'; // Truehost SMTP server
+    public string $SMTPHost = '';
 
     /**
-     * SMTP Username
+     * SMTP Username (configured via Admin Settings or SMTP_USER env var)
      */
-    public string $SMTPUser = 'chegephotos@chegecache.co.ke'; // Your Truehost email address
+    public string $SMTPUser = '';
 
     /**
-     * SMTP Password
+     * SMTP Password (configured via Admin Settings or SMTP_PASS env var)
      */
-    public string $SMTPPass = 'wzj1Vvk]7p9l'; // Your Truehost email password
+    public string $SMTPPass = '';
 
     /**
      * SMTP Port

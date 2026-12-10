@@ -19,6 +19,7 @@ class Duplicates extends BaseController
         $groups = $db->table('tbl_photos')
             ->select('file_hash, COUNT(*) as photo_count, SUM(size) as total_bytes, MIN(id) as oldest_id, MAX(id) as newest_id')
             ->where('user_id', $userId)
+            ->where('is_vault', 0)
             ->where('deleted_at IS NULL', null, false)
             ->where('file_hash IS NOT NULL', null, false)
             ->where('file_hash !=', '')
@@ -36,6 +37,7 @@ class Duplicates extends BaseController
             $hash = $g['file_hash'];
             $photos = $db->table('tbl_photos')
                 ->where('user_id', $userId)
+                ->where('is_vault', 0)
                 ->where('deleted_at IS NULL', null, false)
                 ->where('file_hash', $hash)
                 ->orderBy('taken_at', 'ASC')
@@ -106,6 +108,7 @@ class Duplicates extends BaseController
         $groups = $db->table('tbl_photos')
             ->select('file_hash, COUNT(*) as photo_count')
             ->where('user_id', $userId)
+            ->where('is_vault', 0)
             ->where('deleted_at IS NULL', null, false)
             ->where('file_hash IS NOT NULL', null, false)
             ->where('file_hash !=', '')
@@ -121,6 +124,7 @@ class Duplicates extends BaseController
             $order = ($strategy === 'keep_newest') ? 'DESC' : 'ASC';
             $photos = $db->table('tbl_photos')
                 ->where('user_id', $userId)
+                ->where('is_vault', 0)
                 ->where('deleted_at IS NULL', null, false)
                 ->where('file_hash', $g['file_hash'])
                 ->orderBy('taken_at', $order)

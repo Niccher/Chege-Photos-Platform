@@ -7,19 +7,15 @@ use CodeIgniter\Router\RouteCollection;
  */
 
 // All app routes require an authenticated session
-// API Auth
-$routes->get('test-ping', 'TestAuth::ping', ['filter' => null]);
+// API Auth & Health
 $routes->get('api/v1/health', function() {
     return response()->setJSON([
         'status'           => 'ok',
         'service'          => 'web',
         'api_version'      => 'v1',
         'platform_version' => defined('PLATFORM_VERSION') ? PLATFORM_VERSION : '1.3.0',
-        'php_version'      => PHP_VERSION,
     ]);
 });
-$routes->get('api/v1/test', function() { return 'API is working'; });
-$routes->get('api/v1/test2', 'Api\TestController::counts');
 $routes->post('api/v1/login', 'Api\Auth::login');
 $routes->post('api/v1/auth-with-token', 'Api\Auth::authWithToken');
 

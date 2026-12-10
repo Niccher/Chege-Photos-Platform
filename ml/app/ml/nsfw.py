@@ -6,6 +6,7 @@ import shutil
 import logging
 import urllib.request
 from abc import ABC, abstractmethod
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -379,17 +380,27 @@ def verify_sensitive_gate(
     ]
 
     try:
-        from app.ml.semantic_search import get_clip_model_and_processor
+        from app.ml.semantic_search import get_siglip_model_and_processor
         import torch
         from PIL import Image
 
-        model, processor = get_clip_model_and_processor()
-        img = Image.open(image_path).convert("RGB")
-        inputs = processor(text=candidate_labels, images=img, return_tensors="pt", padding=True)
+        from app.ml.image_io import load_rgb_image
+
+        model, processor = get_siglip_model_and_processor()
+        device = next(model.parameters()).device
+        img = load_rgb_image(image_path)
+        inputs = processor(
+            text=candidate_labels,
+            images=img,
+            return_tensors="pt",
+            padding="max_length",
+            truncation=True,
+        )
+        inputs = {k: v.to(device) for k, v in inputs.items()}
         with torch.no_grad():
             outputs = model(**inputs)
             logits = outputs.logits_per_image  # shape (1, 4)
-            probs = torch.nn.functional.softmax(logits, dim=-1)[0].cpu().numpy()
+            probs = torch.sigmoid(logits)[0].cpu().numpy()
 
         for lbl, p in zip(candidate_labels, probs):
             clip_probs[lbl] = round(float(p), 4)
@@ -478,7 +489,6 @@ def predict_nsfw(
 
         details["gate_info"] = gate_info
 
-        from datetime import datetime
         return {
             "nsfw_score": score,
             "is_nsfw": is_nsfw,

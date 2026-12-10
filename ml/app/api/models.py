@@ -175,9 +175,23 @@ def test_nsfw_detection(payload: dict):
     if not photo_path:
         raise HTTPException(status_code=400, detail="photo_path is required")
 
+    from pathlib import Path
+    from app.config import settings
+    from app.services.storage import EPHEMERAL_SCRATCH_BASE
+
+    allowed_roots = [
+        Path(settings.uploads_dir).resolve(),
+        Path(EPHEMERAL_SCRATCH_BASE).resolve(),
+    ]
+    resolved_path = Path(str(photo_path)).resolve()
+    if not any(resolved_path.is_relative_to(root) for root in allowed_roots):
+        raise HTTPException(status_code=400, detail="photo_path is outside allowed media directories")
+    if not resolved_path.is_file():
+        raise HTTPException(status_code=404, detail="photo_path not found")
+
     from app.ml.nsfw import predict_nsfw
     result = predict_nsfw(
-        photo_path,
+        str(resolved_path),
         model_name=model_name,
         threshold=float(threshold) if threshold is not None else None,
     )

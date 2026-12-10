@@ -85,7 +85,9 @@ def analyze_image(image_path: str) -> dict[str, str]:
     Returns {"caption": "...", "ocr_text": "..."}.
     """
     try:
-        image = Image.open(image_path).convert("RGB")
+        from app.ml.image_io import load_rgb_image
+
+        image = load_rgb_image(image_path)
         caption = _run_task(image, "<MORE_DETAILED_CAPTION>")
         ocr_text = _run_task(image, "<OCR>")
         return {

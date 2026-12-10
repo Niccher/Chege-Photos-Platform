@@ -40,7 +40,16 @@ class Logger extends BaseConfig
      *
      * @var int|list<int>
      */
-    public $threshold = (ENVIRONMENT === 'production') ? 4 : 9;
+    public $threshold = (ENVIRONMENT === 'production') ? 5 : 9;
+
+    public function __construct()
+    {
+        parent::__construct();
+        $envThreshold = env('LOG_THRESHOLD', getenv('LOG_THRESHOLD') ?: null);
+        if ($envThreshold !== null && $envThreshold !== '' && is_numeric($envThreshold)) {
+            $this->threshold = max(0, min(9, (int) $envThreshold));
+        }
+    }
 
     /**
      * --------------------------------------------------------------------------
@@ -135,6 +144,7 @@ class Logger extends BaseConfig
                 'error',
                 'warning',
                 'notice',
+                'info',
             ],
             'messageType' => ErrorlogHandler::TYPE_OS,
         ],

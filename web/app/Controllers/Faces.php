@@ -95,6 +95,8 @@ class Faces extends BaseController
             $personFaces = $db->table('tbl_face_encodings fe')
                 ->select('fe.person_id, fe.bbox_x, fe.bbox_y, fe.bbox_w, fe.bbox_h, fe.age, fe.gender, p.path, p.thumbnail_path, p.width, p.height')
                 ->join('tbl_photos p', 'p.id = fe.photo_id')
+                ->where('p.user_id', $userId)
+                ->where('p.deleted_at IS NULL', null, false)
                 ->whereIn('fe.person_id', $personIds)
                 ->where('p.is_vault', 0)
                 ->orderBy('fe.id', 'ASC')
@@ -481,8 +483,16 @@ class Faces extends BaseController
 
     public function apiCluster(): ResponseInterface
     {
-        $mode = $this->request->getGet('mode') ?: 'incremental';
-        $result = $this->mlProxy('POST', "/api/v1/faces/cluster?mode={$mode}");
+        $userId = auth()->id();
+        if (! $userId) {
+            return $this->response->setJSON(['status' => 'error', 'message' => 'Unauthorized'])->setStatusCode(401);
+        }
+
+        $mode = (string) ($this->request->getGet('mode') ?: 'incremental');
+        if (! in_array($mode, ['incremental', 'full'], true)) {
+            $mode = 'incremental';
+        }
+        $result = $this->mlProxy('POST', "/api/v1/faces/cluster?mode={$mode}&user_id={$userId}");
 
         return $this->response->setJSON([
             'status' => isset($result['error']) ? 'error' : 'success',
@@ -588,10 +598,11 @@ class Faces extends BaseController
             return $this->response->setJSON(['status' => 'error', 'message' => 'Unauthorized'])->setStatusCode(403);
         }
 
+        $userId = auth()->id();
         $newPersonId = null;
         if ($personIdInput === 'new') {
             $personModel = new PersonModel();
-            $newPersonId = $personModel->insert(['name' => null]);
+            $newPersonId = $personModel->insert(['name' => null, 'user_id' => $userId]);
         } elseif ($personIdInput !== null && $personIdInput !== '' && $personIdInput !== 'null') {
             $newPersonId = (int) $personIdInput;
             $personModel = new PersonModel();
@@ -599,6 +610,11 @@ class Faces extends BaseController
                 return $this->response->setJSON([
                     'status' => 'error', 'message' => 'Target person not found',
                 ])->setStatusCode(404);
+            }
+            if (!$this->userOwnsPerson($newPersonId, $userId)) {
+                return $this->response->setJSON([
+                    'status' => 'error', 'message' => 'Forbidden: You do not own the target person',
+                ])->setStatusCode(403);
             }
         }
 
@@ -679,7 +695,12 @@ class Faces extends BaseController
         $updateData = [];
 
         if ($gender !== null) {
-            $updateData['gender'] = ($gender === '' || $gender === 'null') ? null : strtolower($gender);
+            $gNorm = strtolower(trim((string) $gender));
+            if ($gNorm === '' || $gNorm === 'null') {
+                $updateData['gender'] = null;
+            } elseif (in_array($gNorm, ['male', 'female', 'other'], true)) {
+                $updateData['gender'] = $gNorm;
+            }
         }
         if ($age !== null) {
             $updateData['age'] = ($age === '' || $age === 'null') ? null : (int)$age;
@@ -694,9 +715,14 @@ class Faces extends BaseController
 
         if ($personIdInput !== null && $personIdInput !== '') {
             if ($personIdInput === 'new') {
-                $targetPersonId = $personModel->insert(['name' => null]);
+                $targetPersonId = $personModel->insert(['name' => null, 'user_id' => $userId]);
             } else {
                 $targetPersonId = (int)$personIdInput;
+                if (!$this->userOwnsPerson($targetPersonId, $userId)) {
+                    return $this->response->setJSON([
+                        'status' => 'error', 'message' => 'Forbidden: You do not own the target person',
+                    ])->setStatusCode(403);
+                }
             }
             $updateData['person_id'] = $targetPersonId;
             if ($targetPersonId) {
@@ -825,10 +851,11 @@ class Faces extends BaseController
             ])->setStatusCode(403);
         }
 
+        $userId = auth()->id();
         $newPersonId = null;
         if ($personIdInput === 'new') {
             $personModel = new PersonModel();
-            $newPersonId = $personModel->insert(['name' => null]);
+            $newPersonId = $personModel->insert(['name' => null, 'user_id' => $userId]);
         } elseif ($personIdInput !== null && $personIdInput !== '' && $personIdInput !== 'null') {
             $newPersonId = (int) $personIdInput;
             $personModel = new PersonModel();
@@ -836,6 +863,11 @@ class Faces extends BaseController
                 return $this->response->setJSON([
                     'status' => 'error', 'message' => 'Target person not found',
                 ])->setStatusCode(404);
+            }
+            if (!$this->userOwnsPerson($newPersonId, $userId)) {
+                return $this->response->setJSON([
+                    'status' => 'error', 'message' => 'Forbidden: You do not own the target person',
+                ])->setStatusCode(403);
             }
         }
 
@@ -951,23 +983,24 @@ class Faces extends BaseController
     public function apiScanAll(): ResponseInterface
     {
         try {
-            $photoModel = new \App\Models\PhotoModel();
-            $faceModel  = new FaceEncodingModel();
+            $userId = auth()->id();
+            if (! $userId) {
+                return $this->response->setJSON(['status' => 'error', 'message' => 'Unauthorized'])->setStatusCode(401);
+            }
 
-            // Get IDs of photos that have NO face encoding records yet
-            $allPhotos = $photoModel
+            $photoModel = new \App\Models\PhotoModel();
+
+            // Scoped to the current user's unscanned images (avoids cross-tenant abuse and N+1 queries)
+            $unscanned = $photoModel
+                ->where('user_id', $userId)
+                ->where('scanned_face', 0)
+                ->where('ignore_faces', 0)
                 ->like('mime_type', 'image/', 'after')
                 ->where('deleted_at', null)
                 ->select('id')
                 ->findAll();
 
-            $toQueue = [];
-            foreach ($allPhotos as $photo) {
-                $existing = $faceModel->where('photo_id', $photo['id'])->countAllResults();
-                if ($existing === 0) {
-                    $toQueue[] = (int) $photo['id'];
-                }
-            }
+            $toQueue = array_values(array_map(static fn ($row) => (int) $row['id'], $unscanned));
 
             if (empty($toQueue)) {
                 return $this->response->setJSON([
@@ -1189,6 +1222,11 @@ class Faces extends BaseController
 
     public function apiBulkScan(): ResponseInterface
     {
+        $userId = auth()->id();
+        if (! $userId) {
+            return $this->response->setJSON(['status' => 'error', 'message' => 'Unauthorized'])->setStatusCode(401);
+        }
+
         $photoIds = $this->request->getPost('photo_ids');
         if (!$photoIds || !is_array($photoIds)) {
             return $this->response->setJSON([
@@ -1196,15 +1234,29 @@ class Faces extends BaseController
             ])->setStatusCode(400);
         }
 
+        $sanitizedIds = array_values(array_unique(array_filter(array_map('intval', $photoIds), static fn ($v) => $v > 0)));
+        if (empty($sanitizedIds)) {
+            return $this->response->setJSON([
+                'status' => 'error', 'message' => 'Valid photo_ids required',
+            ])->setStatusCode(400);
+        }
+
+        $ownedRows = model('App\Models\PhotoModel')
+            ->select('id')
+            ->where('user_id', $userId)
+            ->whereIn('id', $sanitizedIds)
+            ->findAll();
+        $ownedIds = array_map(static fn ($r) => (int) $r['id'], $ownedRows);
+
         $results = [];
-        foreach ($photoIds as $id) {
+        foreach ($ownedIds as $id) {
             $r = $this->mlProxy('POST', '/api/v1/faces/encode', [
                 'form_params' => [
-                    'photo_id'   => (int) $id,
+                    'photo_id'   => $id,
                     'async_task' => 1,
                 ],
             ]);
-            $results[(int) $id] = $r;
+            $results[$id] = $r;
         }
 
         return $this->response->setJSON([
@@ -1215,8 +1267,13 @@ class Faces extends BaseController
 
     public function apiSetPersonCover(): ResponseInterface
     {
+        $userId   = auth()->id();
         $personId = (int) $this->request->getPost('person_id');
         $faceId   = (int) $this->request->getPost('face_id');
+
+        if (!$userId) {
+            return $this->response->setJSON(['status' => 'error', 'message' => 'Unauthorized'])->setStatusCode(401);
+        }
 
         if (!$personId || !$faceId) {
             return $this->response->setJSON([
@@ -1238,8 +1295,11 @@ class Faces extends BaseController
             ])->setStatusCode(404);
         }
 
-        // Verify photo ownership
-        $photo = model('App\Models\PhotoModel')->where('user_id', auth()->id())->find($face['photo_id']);
+        // Verify both person ownership and photo ownership
+        if (!$this->userOwnsPerson($personId, $userId)) {
+            return $this->response->setJSON(['status' => 'error', 'message' => 'Forbidden'])->setStatusCode(403);
+        }
+        $photo = model('App\Models\PhotoModel')->where('user_id', $userId)->find($face['photo_id']);
         if (!$photo) {
             return $this->response->setJSON(['status' => 'error', 'message' => 'Unauthorized'])->setStatusCode(403);
         }

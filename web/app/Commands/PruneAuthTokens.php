@@ -27,23 +27,29 @@ class PruneAuthTokens extends BaseCommand
         $cutoff = date('Y-m-d H:i:s', time() - ($days * 86400));
         $now = date('Y-m-d H:i:s');
 
-        // 1. Delete explicitly expired tokens (expires_at is set and past)
-        $expiredCount = $db->table('tbl_auth_tokens')
-            ->where('expires_at IS NOT NULL')
-            ->where('expires_at <', $now)
-            ->delete();
+        // 1. Delete explicitly expired tokens (if expires_at column exists)
+        $expiredCount = 0;
+        if ($db->fieldExists('expires_at', 'tbl_auth_tokens')) {
+            $db->table('tbl_auth_tokens')
+                ->where('expires_at IS NOT NULL')
+                ->where('expires_at <', $now)
+                ->delete();
+            $expiredCount = max(0, (int) $db->affectedRows());
+        }
 
         // 2. Delete abandoned inactive tokens (not used in over X days)
-        $abandonedCount = $db->table('tbl_auth_tokens')
+        $db->table('tbl_auth_tokens')
             ->where('used_at IS NOT NULL')
             ->where('used_at <', $cutoff)
             ->delete();
+        $abandonedCount = max(0, (int) $db->affectedRows());
 
         // 3. Delete tokens created over X days ago and never used
-        $neverUsedCount = $db->table('tbl_auth_tokens')
+        $db->table('tbl_auth_tokens')
             ->where('used_at IS NULL')
             ->where('created_at <', $cutoff)
             ->delete();
+        $neverUsedCount = max(0, (int) $db->affectedRows());
 
         $totalPurged = $expiredCount + $abandonedCount + $neverUsedCount;
         $duration = round(microtime(true) - $startTime, 3);

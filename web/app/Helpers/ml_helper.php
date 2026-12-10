@@ -5,10 +5,29 @@
  * Centralized ML URL resolution, candidate discovery, and health probing.
  */
 
+if (! function_exists('get_request_id')) {
+    function get_request_id(): string
+    {
+        $existing = $_SERVER['HTTP_X_REQUEST_ID'] ?? '';
+        if (is_string($existing) && $existing !== '') {
+            return $existing;
+        }
+        $generated = bin2hex(random_bytes(8));
+        $_SERVER['HTTP_X_REQUEST_ID'] = $generated;
+
+        return $generated;
+    }
+}
+
 if (! function_exists('get_ml_api_key')) {
     function get_ml_api_key(): string
     {
-        return setting('ML.apiKey') ?: (env('ML_API_KEY') ?: 'my_super_secret_shared_token_key_123!');
+        $key = (string) (setting('ML.apiKey') ?: (env('ML_API_KEY') ?: getenv('ML_API_KEY') ?: ''));
+        if ($key === '') {
+            log_message('error', '[ML] ML_API_KEY is not configured in settings or environment.');
+        }
+
+        return $key;
     }
 }
 
@@ -130,7 +149,7 @@ if (! function_exists('get_ml_url')) {
             return 'http://ml-chege-photos.railway.internal:8000';
         }
 
-        return 'http://ml-chege-photos:8000';
+        return 'http://ml:8000';
     }
 }
 

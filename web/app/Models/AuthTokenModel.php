@@ -13,7 +13,7 @@ class AuthTokenModel extends Model
     protected $useSoftDeletes   = false;
     protected $protectFields    = true;
     protected $allowedFields    = ['user_id', 'token', 'description', 'scopes', 'is_used',
-                                   'used_at', 'device_id', 'device_uuid', 'device_name', 'device_fingerprint',
+                                   'used_at', 'expires_at', 'device_id', 'device_uuid', 'device_name', 'device_fingerprint',
                                    'os_version', 'screen_metrics', 'locale', 'timezone', 'kernel_version'];
 
     protected bool $allowEmptyInserts = false;

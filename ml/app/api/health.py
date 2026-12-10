@@ -36,11 +36,11 @@ def health_check():
     # ── Models ──────────────────────────────────────────────────
     models_loaded = get_model_status()
 
-    # ── CLIP Health ─────────────────────────────────────────────
+    # ── CLIP / SigLIP Health ────────────────────────────────────
     clip_ok = False
     try:
         from app.ml import semantic_search
-        clip_ok = (semantic_search._clip_model is not None)
+        clip_ok = (semantic_search._siglip_model is not None)
     except Exception:
         clip_ok = False
 
@@ -157,22 +157,16 @@ def health_diagnostics(x_webapp_url: str | None = Header(None, alias="X-Webapp-U
     }
 
 
-@router.post("/models/reload")
+@router.post("/models/reload", dependencies=[Depends(get_api_key)])
 def reload_models_endpoint(
     model_pack: str | None = None,
     face_det_thresh: float | None = None,
     clip_model_name: str | None = None,
     object_det_threshold: float | None = None,
     include_sensitive: str | bool | None = None,
-    x_api_key: str | None = Header(None, alias="X-API-KEY"),
 ):
     """Reload models and configurations dynamically."""
     from app.config import settings
-    if x_api_key != settings.ml_api_key:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden: Invalid or missing X-API-KEY credential header",
-        )
     from app.ml.loader import load_models
     from app.ml.semantic_search import load_clip_model
 
@@ -192,8 +186,8 @@ def reload_models_endpoint(
             should_reload_face = True
 
     if clip_model_name is not None:
-        if settings.clip_model_name != clip_model_name:
-            settings.clip_model_name = clip_model_name
+        if settings.siglip_model_name != clip_model_name:
+            settings.siglip_model_name = clip_model_name
             should_reload_clip = True
 
     if object_det_threshold is not None:

@@ -63,9 +63,11 @@ def detect_objects(img_path: str, conf_threshold: float | None = None) -> list[d
         conf_threshold = settings.object_det_threshold
         
     try:
+        from app.ml.image_io import load_bgr_array
+
         load_yolo_model()
-        image = cv2.imread(img_path)
-        if image is None:
+        image = load_bgr_array(img_path)
+        if image is None or image.size == 0:
             log.warning("Could not read image for object detection: %s", img_path)
             return []
         

@@ -37,7 +37,10 @@ class SystemDefaultSeeder extends Seeder
             setting()->set('ML.hdbscanMinSamples', 1);
         }
         if (setting('ML.apiKey') === null) {
-            setting()->set('ML.apiKey', 'my_super_secret_shared_token_key_123!');
+            $envMlKey = (string) (env('ML_API_KEY') ?: getenv('ML_API_KEY') ?: '');
+            if ($envMlKey !== '') {
+                setting()->set('ML.apiKey', $envMlKey);
+            }
         }
 
         // ── Cron Task Schedules ────────────────────────────────────
@@ -54,30 +57,36 @@ class SystemDefaultSeeder extends Seeder
             setting()->set('Cron.cleanTemp', '30 1 * * *');
         }
 
-        // ── Email / SMTP Settings ──────────────────────────────────
+        // ── Email / SMTP Settings (loaded from env only; never hardcoded) ──
         if (setting('Email.protocol') === null) {
             setting()->set('Email.protocol', 'smtp');
         }
-        if (setting('Email.SMTPHost') === null) {
-            setting()->set('Email.SMTPHost', 'mail.chegecache.co.ke');
+        $smtpHost = (string) (env('SMTP_HOST') ?: getenv('SMTP_HOST') ?: '');
+        $smtpUser = (string) (env('SMTP_USER') ?: getenv('SMTP_USER') ?: '');
+        $smtpPass = (string) (env('SMTP_PASS') ?: getenv('SMTP_PASS') ?: '');
+        $fromEmail = (string) (env('MAIL_FROM_EMAIL') ?: getenv('MAIL_FROM_EMAIL') ?: '');
+        $fromName  = (string) (env('MAIL_FROM_NAME') ?: getenv('MAIL_FROM_NAME') ?: 'Chege Photos System');
+
+        if (setting('Email.SMTPHost') === null && $smtpHost !== '') {
+            setting()->set('Email.SMTPHost', $smtpHost);
         }
-        if (setting('Email.SMTPUser') === null) {
-            setting()->set('Email.SMTPUser', 'chegephotos@chegecache.co.ke');
+        if (setting('Email.SMTPUser') === null && $smtpUser !== '') {
+            setting()->set('Email.SMTPUser', $smtpUser);
         }
-        if (setting('Email.SMTPPass') === null) {
-            setting()->set('Email.SMTPPass', 'wzj1Vvk]7p9l');
+        if (setting('Email.SMTPPass') === null && $smtpPass !== '') {
+            setting()->set('Email.SMTPPass', $smtpPass);
         }
         if (setting('Email.SMTPPort') === null) {
-            setting()->set('Email.SMTPPort', 465);
+            setting()->set('Email.SMTPPort', (int) (env('SMTP_PORT') ?: getenv('SMTP_PORT') ?: 465));
         }
         if (setting('Email.SMTPCrypto') === null) {
-            setting()->set('Email.SMTPCrypto', 'ssl');
+            setting()->set('Email.SMTPCrypto', (string) (env('SMTP_CRYPTO') ?: getenv('SMTP_CRYPTO') ?: 'ssl'));
         }
-        if (setting('Email.fromEmail') === null) {
-            setting()->set('Email.fromEmail', 'chegephotos@chegecache.co.ke');
+        if (setting('Email.fromEmail') === null && $fromEmail !== '') {
+            setting()->set('Email.fromEmail', $fromEmail);
         }
         if (setting('Email.fromName') === null) {
-            setting()->set('Email.fromName', 'Chege Photos System');
+            setting()->set('Email.fromName', $fromName);
         }
 
         echo "System default settings (ML, Crons, SMTP) successfully seeded!\n";

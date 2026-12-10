@@ -185,13 +185,18 @@ class Auth extends BaseController
             $timezone = $this->request->getPost('timezone');
             $kernelVersion = $this->request->getPost('kernel_version');
 
-            $model = new AuthTokenModel();
-            $record = $model->where('token', $tokenRaw)->where('is_used', 0)->first();
+            $model     = new AuthTokenModel();
+            $tokenHash = hash('sha256', $tokenRaw);
+            $record    = $model->where('is_used', 0)
+                ->groupStart()
+                    ->where('token', $tokenHash)
+                    ->orWhere('token', $tokenRaw)
+                ->groupEnd()
+                ->first();
 
             if (! $record) {
                 helper('audit');
                 log_security_action('TOKEN_AUTH', 'FAILURE', [
-                    'token'  => $tokenRaw,
                     'reason' => 'Invalid or already used token.'
                 ]);
                 return $this->response->setJSON([
@@ -200,20 +205,48 @@ class Auth extends BaseController
                 ])->setStatusCode(401);
             }
 
-            // Mark token as used
-            $model->update($record['id'], [
-                'is_used'           => 1,
-                'used_at'           => date('Y-m-d H:i:s'),
-                'device_id'         => $deviceId,
-                'device_uuid'       => $deviceUuid,
-                'device_name'       => $deviceName,
-                'device_fingerprint' => $deviceFingerprint,
-                'os_version'        => $osVersion,
-                'screen_metrics'    => $screenMetrics,
-                'locale'            => $locale,
-                'timezone'          => $timezone,
-                'kernel_version'    => $kernelVersion,
-            ]);
+            if (! empty($record['expires_at']) && strtotime((string) $record['expires_at']) < time()) {
+                helper('audit');
+                log_security_action('TOKEN_AUTH', 'FAILURE', [
+                    'token_id' => (int) $record['id'],
+                    'reason'   => 'Pairing token expired.',
+                ]);
+                return $this->response->setJSON([
+                    'status'  => 'error',
+                    'message' => 'Pairing token has expired. Please generate a new one.',
+                ])->setStatusCode(401);
+            }
+
+            // Atomically consume token (prevents TOCTOU concurrent replay)
+            $db = \Config\Database::connect();
+            $db->table('tbl_auth_tokens')
+                ->where('id', $record['id'])
+                ->where('is_used', 0)
+                ->update([
+                    'is_used'            => 1,
+                    'used_at'            => date('Y-m-d H:i:s'),
+                    'device_id'          => $deviceId,
+                    'device_uuid'        => $deviceUuid,
+                    'device_name'        => $deviceName,
+                    'device_fingerprint' => $deviceFingerprint,
+                    'os_version'         => $osVersion,
+                    'screen_metrics'     => $screenMetrics,
+                    'locale'             => $locale,
+                    'timezone'           => $timezone,
+                    'kernel_version'     => $kernelVersion,
+                ]);
+
+            if ($db->affectedRows() !== 1) {
+                helper('audit');
+                log_security_action('TOKEN_AUTH', 'FAILURE', [
+                    'token_id' => (int) $record['id'],
+                    'reason'   => 'Token already consumed concurrently.',
+                ]);
+                return $this->response->setJSON([
+                    'status'  => 'error',
+                    'message' => 'Invalid or already used token.',
+                ])->setStatusCode(401);
+            }
 
             // Get the user who generated the token
             $userModel = auth()->getProvider();
@@ -222,8 +255,8 @@ class Auth extends BaseController
             if (! $user) {
                 helper('audit');
                 log_security_action('TOKEN_AUTH', 'FAILURE', [
-                    'token'  => $tokenRaw,
-                    'reason' => 'Token owner not found.'
+                    'token_id' => (int) $record['id'],
+                    'reason'   => 'Token owner not found.',
                 ]);
                 return $this->response->setJSON([
                     'status'  => 'error',
@@ -242,7 +275,7 @@ class Auth extends BaseController
             $token = $user->generateAccessToken($deviceName . ' (token)', $scopes);
             helper('audit');
             log_security_action('NEW_DEVICE_REGISTERED', 'SUCCESS', [
-                'token'       => $tokenRaw,
+                'token_id'    => (int) $record['id'],
                 'device_id'   => $deviceId,
                 'device_name' => $deviceName,
                 'method'      => 'API_TOKEN_AUTH'

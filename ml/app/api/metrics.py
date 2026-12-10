@@ -104,7 +104,7 @@ def system_metrics() -> Dict[str, Any]:
     clip_ok = False
     try:
         from app.ml import semantic_search
-        clip_ok = (semantic_search._clip_model is not None)
+        clip_ok = (semantic_search._siglip_model is not None)
     except Exception:
         pass
 

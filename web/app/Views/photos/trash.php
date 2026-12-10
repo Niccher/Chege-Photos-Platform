@@ -46,7 +46,7 @@
         <div class="photo-item" 
              data-id="<?= $photo['id'] ?>" 
              data-full="<?= base_url($photo['path']) ?>"
-             data-filename="<?= $photo['filename'] ?>"
+             data-filename="<?= esc($photo['filename'], 'attr') ?>"
              data-size="<?= round($photo['size'] / 1024 / 1024, 2) ?> MB"
              data-dimensions="<?= $photo['width'] ? $photo['width'].' x '.$photo['height'] : 'Video' ?>"
              data-date="<?= date('M d, Y H:i', strtotime($photo['taken_at'])) ?>"

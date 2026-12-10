@@ -5,13 +5,19 @@
     auto_https disable_redirects
 }
 
-# ── HTTPS: chegephotos.local & localhost ─────────────────────────
-https://chegephotos.local, https://localhost, https://127.0.0.1 {
+# ── HTTPS: {$APP_DOMAIN:chegephotos.local} & localhost ───────────
+https://{$APP_DOMAIN:chegephotos.local}, https://localhost, https://127.0.0.1 {
     # Generate trusted local TLS certificate using Caddy's built-in internal CA
     tls internal
 
     root * /var/www/html/public
     encode zstd gzip
+
+    # Structured JSON HTTP access logs -> container stdout -> Dozzle (auth/cookie headers redacted by default)
+    log {
+        output stdout
+        format json
+    }
 
     # Security headers
     header {
@@ -26,17 +32,14 @@ https://chegephotos.local, https://localhost, https://127.0.0.1 {
     @blocked path /.* /app/* /system/* /writable/* /tests/* /vendor/*
     respond @blocked 404
 
-    # Dozzle real-time container log monitoring
+    # Dozzle real-time container log monitoring (HTTPS only, protected by basic_auth)
     handle /logs* {
+        basic_auth {
+            {$CADDY_LOGS_USER:admin} {$CADDY_LOGS_PASSWORD_HASH}
+        }
         reverse_proxy dozzle:8080 {
             flush_interval -1
         }
-    }
-
-    # ML Microservice Swagger documentation and API
-    redir /ml /ml/
-    handle_path /ml/* {
-        reverse_proxy ml:8000
     }
 
     # Static assets served directly by Caddy
@@ -63,19 +66,21 @@ https://chegephotos.local, https://localhost, https://127.0.0.1 {
     root * /var/www/html/public
     encode zstd gzip
 
+    log {
+        output stdout
+        format json
+    }
+
+    # Baseline security headers (no HSTS on cleartext HTTP)
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
     @blocked path /.* /app/* /system/* /writable/* /tests/* /vendor/*
     respond @blocked 404
-
-    handle /logs* {
-        reverse_proxy dozzle:8080 {
-            flush_interval -1
-        }
-    }
-
-    redir /ml /ml/
-    handle_path /ml/* {
-        reverse_proxy ml:8000
-    }
 
     @static path *.css *.js *.ico *.svg *.woff *.woff2 *.ttf *.eot *.map
     handle @static {

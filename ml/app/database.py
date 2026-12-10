@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from sqlalchemy import (
     Column, Integer, String, Float, DateTime, ForeignKey, create_engine, Text,
 )
@@ -8,6 +10,8 @@ from sqlalchemy.sql import func
 from qdrant_client import QdrantClient
 
 from app.config import settings
+
+log = logging.getLogger("ml_chege_photos.database")
 
 # ── SQLAlchemy ──────────────────────────────────────────────────
 
