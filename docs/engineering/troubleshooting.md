@@ -1,40 +1,37 @@
 # Engineering Troubleshooting Guide
 
-Diagnostic procedures for common compiler, runtime extension, and framework issues encountered during local development of Chege Photos WebApp.
+Diagnostic procedures for common compiler, runtime extension, and framework issues encountered during local development of **Chege Photos Platform**.
 
 ---
 
 ## 1. Missing Required PHP Extensions
 
-When running bare-metal without Docker, CodeIgniter 4 may fail on missing modules:
+When running `web/` bare-metal without Docker, CodeIgniter 4 may fail on missing modules:
 
 ```bash
 # Ubuntu / Debian install command for required PHP 8.4 extensions:
-sudo apt install php8.4-intl php8.4-mysqli php8.4-gd php8.4-zip \
+sudo apt install php8.4-fpm php8.4-intl php8.4-mysqli php8.4-gd php8.4-zip \
   php8.4-exif php8.4-curl php8.4-mbstring php8.4-xml
 ```
 
 * **Symptoms**: `Call to undefined function intl_is_failure()` or blank pages during boot.
-* **Fix**: Ensure all extensions above are enabled in `/etc/php/8.4/apache2/php.ini` and `/etc/php/8.4/cli/php.ini`.
+* **Fix**: Ensure all extensions above are enabled in `/etc/php/8.4/fpm/php.ini` and `/etc/php/8.4/cli/php.ini`, then restart `php8.4-fpm`.
 
 ---
 
-## 2. Apache `mod_rewrite` & `.htaccess` Issues
+## 2. Caddy Reverse Proxy & PHP-FPM Routing Issues
 
-If navigating to routes returns `404 Not Found` or `403 Forbidden` on bare-metal Apache:
+If navigating to routes returns `502 Bad Gateway` or `404 Not Found`:
 
 ```bash
-# 1. Enable rewrite module
-sudo a2enmod rewrite
+# Validate Caddyfile syntax
+docker compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile
 
-# 2. Allow overrides in Apache virtual host configuration:
-# <Directory /path/to/public>
-#     AllowOverride All
-#     Require all granted
-# </Directory>
+# Inspect Caddy and PHP-FPM logs
+docker compose logs --tail=50 caddy web
 
-# 3. Reload Apache
-sudo systemctl reload apache2
+# Reload Caddy after editing Caddyfile
+docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
 ```
 
 ---
@@ -45,23 +42,21 @@ If `php spark migrate` reports that a migration failed or table already exists:
 
 ```bash
 # Check current migration batch and history
-php spark migrate:status
+docker compose exec -T web php spark migrate:status
 
 # To roll back the last batch:
-php spark migrate:rollback
+docker compose exec -T web php spark migrate:rollback
 
 # To reset all migrations and re-run (DESTRUCTIVE - wipes dev tables):
-php spark migrate:refresh
+docker compose exec -T web php spark migrate:refresh
 ```
 
 ---
 
 ## 4. `writable/` Directory Permissions
 
-CodeIgniter requires write access to log files, file sessions, and cache:
+CodeIgniter requires write access to local logs and temporary cache files inside `web/writable/`:
 
 ```bash
-# Set appropriate permissions for the web server user
-chmod -R 775 writable/ public/uploads/ public/thumbnails/
-sudo chown -R www-data:www-data writable/ public/uploads/ public/thumbnails/
+chmod -R 775 web/writable/
 ```
