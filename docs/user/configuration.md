@@ -1,106 +1,80 @@
-# Configuration Reference
+# Configuration & Dynamic Secret Reference
 
-Complete reference of environment variables and operational settings for Chege Photos WebApp.
-
----
-
-## 1. Application & Core Settings
-
-| Variable | Environment | Default | Description |
-|---|---|---|---|
-| `CI_ENVIRONMENT` | All | `production` | Framework mode: `development` (displays error backtraces) or `production`. |
-| `app.baseURL` | All | `http://localhost:8080/` | Public root URL of the web application. Must end with a trailing slash. |
-| `app.forceGlobalSecureRequests`| Production | `false` | When `true`, automatically redirects all HTTP traffic to HTTPS. |
-| `encryption.key` | All | *None* | 32-byte hexadecimal key for encryption. Generated via `php spark key:generate`. |
+Complete reference of environment variables, `.env.example` placeholder storage, and automatic credential generation for **Chege Photos Platform**.
 
 ---
 
-## 2. Database Connection (MySQL 8.4)
+## 1. How `.env.example` & Dynamic Key Generation Work
 
-When running on Docker or bare-metal, use the standard `database.default.*` keys. On cloud providers like Railway, standard platform variables (`MYSQLHOST`, `MYSQLUSER`, etc.) are auto-detected.
-
-| Variable | Railway Variable | Default | Description |
-|---|---|---|---|
-| `database.default.hostname` | `MYSQLHOST` / `DB_HOST` | `mysql` | MySQL hostname or IP address. |
-| `database.default.database` | `MYSQLDATABASE` / `DB_NAME` | `db_chege_photos` | Database name. |
-| `database.default.username` | `MYSQLUSER` / `DB_USER` | `root` | Database user. |
-| `database.default.password` | `MYSQLPASSWORD` / `DB_PASS` | `root_password` | Database password. |
-| `database.default.port` | `MYSQLPORT` / `DB_PORT` | `3306` | MySQL port. |
+- **Template Files (`.env.example` & `.env.local.example`):** Committed to Git solely as configuration schemas containing **safe, non-production placeholder values**. Real passwords and `.env` / `.env.local` files are gitignored and must never be committed.
+- **Automatic Provisioning (`scripts/init-env.sh`):** Both `bash scripts/deploy.sh` (production) and `bash scripts/deploy-local.sh` (local Slot 1..50 dev) automatically invoke `scripts/init-env.sh`:
+  1. Copies `.env.example` → `.env` (or `.env.local.example` → `.env.local`) with `chmod 600` if missing.
+  2. Detects any empty or sample placeholder secret and replaces it with a unique, date-stamped, 96-bit random credential:
+     ```text
+     chege_<service>_<YYYY_MM_DD>_<24-char-random-hex>
+     ```
+     *(e.g., `chege_mysql_2026_12_12_9f3a8c1d4b7e2051a6c9e4f2`)*
+  3. Generates a 256-bit CodeIgniter `encryption.key` (`hex2bin:<64hex>`) and a bcrypt hash for Caddy `/logs*` basic auth.
+  4. Prints newly generated credentials **once** on fresh install and **preserves existing secrets on re-deploys** (unless `--force` is explicitly passed).
 
 ---
 
-## 3. Microservice & Vector Database Integration
+## 2. Application & Core Settings
 
 | Variable | Default | Description |
-|---|---|---|
-| `ML_URL` | `http://ml-chege-photos:9051` | Network URL of the FastAPI `ML Chege Photos` microservice. |
-| `ML_API_KEY` | *None* | Secret key sent via `X-API-KEY` header to authenticate with the ML service. |
-| `QDRANT_URL` | `http://qdrant:6333` | REST URL of Qdrant vector database (used for direct telemetry). |
+| :--- | :--- | :--- |
+| `APP_DOMAIN` | `chegephotos.local` | Primary Caddy HTTPS domain (`tls internal` or public Let's Encrypt domain). |
+| `CI_ENVIRONMENT` | `production` | Framework mode: `development` (verbose errors) or `production`. |
+| `app.baseURL` | `http://localhost/` | Public root URL of the web application (must end with `/`). |
+| `app.forceGlobalSecureRequests` | `false` | Redirects all HTTP traffic to HTTPS when `true`. |
+| `encryption.key` | *Auto-generated* | 256-bit `hex2bin:` key provisioned by `scripts/init-env.sh`. |
 
 ---
 
-## 4. Object Storage (MinIO / AWS S3 / GCP)
+## 3. Database & Cache (MySQL 8.4 & Redis 7)
 
 | Variable | Default | Description |
-|---|---|---|
-| `STORAGE_DRIVER` | `minio` | Active driver: `minio`, `s3`, `gcp`, or `local`. |
-| `S3_ENDPOINT` | `http://minio:9000` | S3 API endpoint URL (internal or cloud). |
-| `S3_BUCKET` | `chege-photos` | Target storage bucket for photos and thumbnails. |
-| `S3_ACCESS_KEY` | `minio_admin` | S3 / MinIO access key ID. |
-| `S3_SECRET_KEY` | `minio_password123` | S3 / MinIO secret access key. |
-| `S3_USE_PATH_STYLE` | `true` | Path-style URL addressing (`true` for MinIO, `false` for AWS S3). |
-| `MINIO_PORT` | `9000` | Host published port for MinIO S3 API. |
-| `MINIO_CONSOLE_PORT` | `9001` | Host published port for MinIO Web Console. |
-| `MINIO_ROOT_USER` | `minio_admin` | Root administrative username for MinIO. |
-| `MINIO_ROOT_PASSWORD` | `minio_password123`| Root administrative password for MinIO. |
+| :--- | :--- | :--- |
+| `DB_HOST` / `DB_PORT` | `mysql` / `3306` | Internal MySQL hostname and host-published port (`11306` in Slot 1). |
+| `DB_NAME` / `DB_USER` | `db_chege_photos` / `root` | Relational database name and user. |
+| `DB_ROOT_PASSWORD` | *Auto-generated* | Provisioned dynamically by `scripts/init-env.sh`. |
+| `REDIS_HOST` / `REDIS_PORT` | `redis` / `6379` | Redis cache, session store, and async ML queue broker (`11379` in Slot 1). |
 
 ---
 
-## 5. In-Memory Cache & Session (Redis 7)
+## 4. Machine Learning & Vector Store (FastAPI + Qdrant)
 
 | Variable | Default | Description |
-|---|---|---|
-| `REDIS_HOST` | `redis` | Redis service hostname or IP address. |
-| `REDIS_PORT` | `6379` | Redis port number. |
-| `REDIS_URL` | `redis://redis:6379/0` | Full Redis connection URI (used by ML queue). |
+| :--- | :--- | :--- |
+| `ML_URL` | `http://ml:8000` | Internal FastAPI ML endpoint (point to a dedicated GPU host when scaling). |
+| `ML_API_KEY` | *Auto-generated* | Shared secret sent via `X-API-KEY` header between `web` and `ml`. |
+| `QDRANT_HOST` / `QDRANT_HTTP_PORT` | `qdrant` / `6333` | Qdrant vector DB host and port (`11333` in Slot 1). |
+| `SIGLIP_MODEL_NAME` | `google/siglip-base-patch16-224` | 768-d semantic visual search model. |
+| `FLORENCE_MODEL_NAME` | `microsoft/Florence-2-base` | Dense captioning and OCR model. |
+| `WHISPER_MODEL_NAME` | `large-v3-turbo` | Video speech transcription model (`faster-whisper`). |
+| `WHISPER_DEVICE` / `WHISPER_COMPUTE_TYPE` | `cpu` / `int8` | Auto-promoted to `cuda` / `float16` when NVIDIA GPU is detected. |
+| `ML_DEVICE` / `ML_IDLE_UNLOAD_SEC` | `cpu` / `300` | PyTorch device and idle model unload timeout (seconds). |
 
 ---
 
-## 6. Observability & Logging (Dozzle)
+## 5. Private Object Storage (MinIO / S3)
 
 | Variable | Default | Description |
-|---|---|---|
-| `DOZZLE_PORT` | `8888` | Host published port for Dozzle real-time log viewer. |
-| `DOZZLE_AUTH_PROVIDER` | *empty* | Set to `simple` to enforce password authentication on the web interface. |
-| `DOZZLE_USERS` | *empty* | Comma-separated user credentials in `username:password` format when `DOZZLE_AUTH_PROVIDER=simple`. |
-
-> [!TIP]
-> **Private SSH Tunneling**: To access Dozzle without exposing port 8888 on public networks:
-> ```bash
-> ssh -N -L 8888:localhost:8888 <username>@<server-ip>
-> ```
-> Then navigate to `http://localhost:8888` in your local browser.
+| :--- | :--- | :--- |
+| `STORAGE_DRIVER` | `minio` | Active storage driver (`minio` / S3-compatible). |
+| `S3_ENDPOINT` | `http://minio:9000` | Internal MinIO or external S3/R2 endpoint. |
+| `S3_BUCKET` / `S3_MODELS_BUCKET` / `S3_BACKUPS_BUCKET` | `chege-photos` / `chege-models` / `chege-backups` | Private S3 buckets for user media, AI weights, and cold backups. |
+| `MINIO_ROOT_USER` / `S3_ACCESS_KEY` | `chege_minio_admin` | MinIO/S3 access key ID. |
+| `MINIO_ROOT_PASSWORD` / `S3_SECRET_KEY` | *Auto-generated* | Provisioned dynamically and kept synchronized by `scripts/init-env.sh`. |
 
 ---
 
-## 7. Google Cloud Storage (Persistent Offsite Backup)
+## 6. Container Scaling Limits & Observability
 
 | Variable | Default | Description |
-|---|---|---|
-| `GCP_BUCKET` | *None* | GCS Bucket name for persistent cloud storage. |
-| `GCP_AUTH_TYPE` | `json` | Auth type: `json` (Service Account key) or `hmac` (S3 interoperability). |
-| `GCP_SERVICE_ACCOUNT_JSON`| *None* | Raw JSON content of the Google Cloud Service Account Key. |
-| `GCP_ACCESS_KEY` | *None* | Access key for HMAC authentication. |
-| `GCP_SECRET_KEY` | *None* | Secret key for HMAC authentication. |
-
----
-
-## 8. Superadmin Seed Credentials
-
-Used on initial database provisioning by `SystemDefaultSeeder`:
-
-| Variable | Default | Description |
-|---|---|---|
-| `SUPERADMIN_EMAIL` | `superadmin@example.com` | Root admin email. |
-| `SUPERADMIN_PASSWORD` | `admin_password` | Root admin initial password. |
-| `SUPERADMIN_USERNAME` | `superadmin` | Root admin username. |
+| :--- | :--- | :--- |
+| `WEB_MEM_LIMIT` / `ML_MEM_LIMIT` | `1g` / `6g` | Memory caps for stateless compute containers (raise when scaling vertically). |
+| `MYSQL_MEM_LIMIT` / `QDRANT_MEM_LIMIT` / `MINIO_MEM_LIMIT` | `1536m` / `1g` / `512m` | Memory caps for stateful data engines. |
+| `DOZZLE_PORT` | `8888` | Host port bound to `127.0.0.1` (`11888` in Slot 1). |
+| `CADDY_LOGS_USER` / `CADDY_LOGS_PASSWORD_HASH` | `admin` / *Auto-generated* | Caddy HTTPS `basic_auth` credentials for `/logs*`. |
+| `ADMIN_PASSWORD` / `SUPERADMIN_PASSWORD` | *Auto-generated* | Seeded initial admin credentials (printed once on fresh install). |

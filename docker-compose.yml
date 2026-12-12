@@ -136,8 +136,8 @@ services:
       /usr/bin/mc mb --ignore-existing myminio/${S3_BUCKET:-chege-photos};
       /usr/bin/mc mb --ignore-existing myminio/${S3_MODELS_BUCKET:-chege-models};
       /usr/bin/mc mb --ignore-existing myminio/${S3_BACKUPS_BUCKET:-chege-backups};
-      /usr/bin/mc anonymous set download myminio/${S3_BUCKET:-chege-photos}/thumbnails;
-      echo 'MinIO buckets (photos, models, backups) initialized successfully';
+      /usr/bin/mc anonymous set none myminio/${S3_BUCKET:-chege-photos}/thumbnails || true;
+      echo 'MinIO buckets (photos, models, backups) initialized with private access';
       exit 0;
       "
     networks:
