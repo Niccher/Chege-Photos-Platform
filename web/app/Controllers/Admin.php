@@ -1483,7 +1483,7 @@ class Admin extends BaseController
         try {
             $client = service('curlrequest', [
                 'connect_timeout' => 5,
-                'timeout'         => 30,
+                'timeout'         => 60,
                 'headers'         => [
                     'X-API-KEY' => $this->getMlApiKey()
                 ]
@@ -1492,21 +1492,54 @@ class Admin extends BaseController
             $minCluster = setting('ML.hdbscanMinCluster') ?? 2;
             $minSamples = setting('ML.hdbscanMinSamples') ?? 1;
 
-            $response = $client->post(
-                $this->getMlUrl() . '/api/v1/faces/cluster?min_cluster_size=' . $minCluster . '&min_samples=' . $minSamples
-            );
+            // Cluster strictly per tenant (user_id) to guarantee zero cross-user face mixing
+            $db = \Config\Database::connect();
+            $userRows = $db->table('tbl_photos')
+                ->select('user_id')
+                ->distinct()
+                ->where('user_id IS NOT NULL')
+                ->where('deleted_at IS NULL')
+                ->get()
+                ->getResultArray();
+            $userIds = array_values(array_filter(
+                array_map(static fn($r) => (int) $r['user_id'], $userRows),
+                static fn($uid) => $uid > 0
+            ));
 
-            if ($response->getStatusCode() === 200) {
+            if (empty($userIds)) {
                 return $this->response->setJSON([
                     'status'  => 'success',
-                    'message' => 'HDBSCAN face clustering successfully completed.'
+                    'message' => 'Face clustering skipped (no active users with photos found).'
+                ]);
+            }
+
+            $succeeded = 0;
+            $errors    = [];
+            foreach ($userIds as $uid) {
+                $url = $this->getMlUrl() . '/api/v1/faces/cluster?' . http_build_query([
+                    'user_id'          => $uid,
+                    'min_cluster_size' => $minCluster,
+                    'min_samples'      => $minSamples,
+                ]);
+                $response = $client->post($url);
+                if ($response->getStatusCode() === 200) {
+                    $succeeded++;
+                } else {
+                    $errors[] = "User #{$uid}: HTTP " . $response->getStatusCode();
+                }
+            }
+
+            if ($succeeded === count($userIds)) {
+                return $this->response->setJSON([
+                    'status'  => 'success',
+                    'message' => "HDBSCAN face clustering completed for {$succeeded} user(s)."
                 ]);
             }
 
             return $this->response->setJSON([
                 'status'  => 'error',
-                'message' => 'ML Engine returned status code: ' . $response->getStatusCode()
-            ])->setStatusCode($response->getStatusCode());
+                'message' => "Clustered {$succeeded}/" . count($userIds) . ' user(s). Errors: ' . implode('; ', $errors)
+            ])->setStatusCode(502);
 
         } catch (\Exception $e) {
             return $this->response->setJSON([

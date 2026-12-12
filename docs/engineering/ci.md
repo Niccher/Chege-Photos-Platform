@@ -1,38 +1,46 @@
-# Continuous Integration & Automation
+# Local Verification & Quality Checks
 
-Continuous integration pipelines, automated tests, and documentation verification for Chege Photos WebApp.
+Quality checks, automated tests, and documentation verification for **Chege Photos Platform**.
 
----
-
-## 1. CI Workflow Overview
-
-Chege Photos WebApp utilizes GitHub Actions for continuous integration:
-
-| Workflow | File Path | Trigger | Responsibilities |
-|---|---|---|---|
-| **Docs Quality Verification** | `.github/workflows/docs-verify.yml` | Push & PR to `main`/`master` touching `README.md` or `docs/**` | Runs `scripts/lint-docs.py` (checks line counts, leaked instructions, broken markdown links) and verifies external links via `markdown-link-check`. |
-| **PHPUnit & Lint Suite** | `.github/workflows/php.yml` | Push & PR to `main`/`master` | Executes PHP linting, static analysis, and PHPUnit unit tests across PHP 8.4 environments. |
+> **Standard Git Repo Policy:** This repository intentionally omits `.github/` CI workflows and Dependabot configs to remain a clean, portable, provider-agnostic Git repository. Run the verification suite locally before pushing to `dev` or opening a Merge Request into `main`.
 
 ---
 
-## 2. Running CI Checks Locally
+## 1. Documentation Quality Linter
 
-Engineers can execute the exact same checks locally prior to opening a pull request:
-
-### Documentation Quality Linter
 ```bash
-# Execute local docs linter
 python3 scripts/lint-docs.py .
 ```
+Validates `README.md` line limits, dual-audience separation, and internal Markdown links across `docs/`.
 
-### PHP Unit Tests
+---
+
+## 2. PHP Syntax & Unit Tests (`web/`)
+
 ```bash
-# Run PHPUnit test suite inside container
-docker compose exec webapp ./vendor/bin/phpunit
+# Validate PHP syntax across web/app
+docker compose exec -T web find app/ -name "*.php" -exec php -l {} \;
+
+# Run PHPUnit test suite inside the web container
+docker compose exec -T web ./vendor/bin/phpunit
 ```
 
-### Static Analysis & Syntax Check
+---
+
+## 3. Python ML Syntax & Tests (`ml/`)
+
 ```bash
-# Validate PHP syntax across app directory
-docker compose exec webapp find app/ -name "*.php" -exec php -l {} \;
+# Compile-check Python modules
+python3 -m py_compile ml/app/*.py
+
+# Run pytest inside the ml container (when tests are present)
+docker compose exec -T ml pytest
+```
+
+---
+
+## 4. Compose Configuration Validation
+
+```bash
+docker compose config --quiet
 ```

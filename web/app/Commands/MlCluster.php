@@ -52,9 +52,8 @@ class MlCluster extends BaseCommand
             }
 
             if (empty($userIds)) {
-                $response = $client->post($mlUrl . '/api/v1/faces/cluster');
-                $body = json_decode($response->getBody(), true);
-                $outputMsg = $body['message'] ?? 'Face clustering completed (no active users found).';
+                $outputMsg = 'Face clustering skipped (no active users with photos found).';
+                CLI::write($outputMsg, 'yellow');
             } else {
                 $messages = [];
                 foreach ($userIds as $uid) {

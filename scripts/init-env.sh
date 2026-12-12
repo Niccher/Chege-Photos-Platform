@@ -8,7 +8,7 @@
 # Behaviour:
 #   - Creates --env-file from --template if missing (chmod 600).
 #   - For each secret key, generates a unique, high-entropy credential in the
-#     format:  chege_<service>_<YYYYMMDD>_<24-char-random-hex>
+#     format:  chege_<service>_<YYYY_MM_DD>_<24-char-random-hex>
 #     ONLY when the key is missing, empty, or still equals a sample placeholder.
 #   - Safe on re-deploys: never overwrites already-provisioned secrets unless
 #     --force is explicitly supplied (protects initialized MySQL/MinIO volumes).
@@ -69,7 +69,7 @@ from pathlib import Path
 
 env_path = Path(sys.argv[1])
 force = sys.argv[2] == "1"
-today = datetime.date.today().strftime("%Y%m%d")
+today = datetime.date.today().strftime("%Y_%m_%d")
 
 PLACEHOLDERS = {
     "",

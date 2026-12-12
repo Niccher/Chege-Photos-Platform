@@ -638,7 +638,7 @@ async def encode_batch_photos(
 async def search_faces(
     file: UploadFile = File(...),
     limit: int = Query(20, ge=1, le=100),
-    user_id: int | None = Query(None, description="Restrict results to this user's faces only"),
+    user_id: int = Query(..., gt=0, description="Required user ID for strict multi-tenant face isolation"),
     min_det_score: float = Query(0.85, description="Minimum RetinaFace detection score to consider"),
     db: Session = Depends(get_db),
 ):
@@ -656,18 +656,16 @@ async def search_faces(
     query_vec = confident_faces[0].embedding.astype(float).tolist()
     qdrant = get_qdrant()
 
-    # Build optional user_id filter to ensure cross-user privacy
-    query_filter = None
-    if user_id is not None:
-        from qdrant_client.models import Filter, FieldCondition, MatchValue
-        query_filter = Filter(
-            must=[
-                FieldCondition(
-                    key="user_id",
-                    match=MatchValue(value=user_id)
-                )
-            ]
-        )
+    # Enforce mandatory user_id filter for strict cross-tenant privacy
+    from qdrant_client.models import Filter, FieldCondition, MatchValue
+    query_filter = Filter(
+        must=[
+            FieldCondition(
+                key="user_id",
+                match=MatchValue(value=user_id)
+            )
+        ]
+    )
 
     hits = qdrant.search(
         collection_name=settings.qdrant_collection,
@@ -709,7 +707,7 @@ async def cluster_faces(
     ),
     min_cluster_size: int | None = Query(None, description="HDBSCAN min_cluster_size override"),
     min_samples: int | None = Query(None, description="HDBSCAN min_samples override"),
-    user_id: int | None = Query(None, description="Cluster only this user's faces"),
+    user_id: int = Query(..., gt=0, description="Required user ID for strict multi-tenant face clustering"),
     db: Session = Depends(get_db),
 ):
     qdrant = get_qdrant()

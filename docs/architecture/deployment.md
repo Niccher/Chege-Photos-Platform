@@ -1,85 +1,80 @@
-# Deployment Architecture
+# Deployment & Docker Scaling Architecture
 
-Production hosting blueprints for Railway, Docker Compose, and self-hosted VPS servers.
-
----
-
-## 1. Railway Cloud Deployment (Recommended)
-
-Chege Photos WebApp is engineered specifically to deploy effortlessly on [Railway](https://railway.app).
-
-### Setup Steps
-1. **Provision MySQL Database**: Add a MySQL database instance in your Railway project.
-2. **Deploy WebApp Service**: Connect your GitHub repository `Chege-Photos-WebApp`.
-3. **Environment Variables**:
-   - Railway auto-provisions `MYSQLHOST`, `MYSQLUSER`, `MYSQLPASSWORD`, `MYSQLDATABASE`, `MYSQLPORT`.
-   - Set `CI_ENVIRONMENT` to `production`.
-   - Set `app.baseURL` to your public Railway domain: `https://your-domain.up.railway.app/`.
-   - Add Google Cloud Storage credentials (`GCP_BUCKET`, `GCP_SERVICE_ACCOUNT_JSON`).
-4. **Service Startup**:
-   - `entrypoint.sh` runs automatically on container boot: waits for MySQL, executes migrations (`spark migrate --all`), seeds system defaults, configures cron, and starts Apache.
+Production, local multi-app development, and tiered Docker scaling blueprints for **Chege Photos Platform**.
 
 ---
 
-## 2. Docker Compose Multi-Container Deployment
+## 1. Production / Standalone Deployment (`scripts/deploy.sh`)
 
-For private VPS deployment (Ubuntu 22.04 / 24.04, Debian 12) or local orchestration:
+Designed for self-hosted Linux servers, homelabs, or private VPS instances (Ubuntu 22.04 / 24.04, Debian 12) serving **families and small groups (~1–20 users)** out of the box:
 
-- **MySQL 8.4 Database**: Relational metadata, users, photos, albums, and cron logs (Port `3306`).
-- **Redis In-Memory Broker**: Background queue and caching (Port `6379`).
-- **Qdrant Vector Database**: Face and CLIP semantic vector embeddings (Port `6333` HTTP / `6334` gRPC).
-- **MinIO Object Storage**: S3-compatible primary photo/thumbnail bucket (Port `9000` S3 API / `9001` Web Console via `cgr.dev/chainguard/minio`).
-- **MinIO Initialization**: Automatic bucket creation (`chege-photos`) and thumbnail download policy via `cgr.dev/chainguard/minio-client`.
-- **Dozzle Visual Log Viewer**: Lightweight real-time container log console (Port `8888`).
-- **WebApp Gateway**: CodeIgniter 4 PHP 8.4 & Apache API/UI (Port `80`).
-- **ML Microservice**: FastAPI Vision & embedding microservice (Port `8000`).
+- **Caddy 2 (`chege-photos-caddy`)**: Reverse proxy, local HTTPS (`https://chegephotos.local` via `tls internal`), HTTP/3, and zero-disk streaming (Ports `80` / `443`).
+- **WebApp (`chege-photos-web`)**: CodeIgniter 4 on PHP 8.4.28 FPM + OPcache JIT (Internal Port `9000`).
+- **ML Microservice (`chege-photos-ml`)**: FastAPI vision, OCR, captioning, and audio transcription service (`127.0.0.1:8000`).
+- **MinIO Object Storage (`chege-photos-minio` + `minio-init`)**: Private S3 storage for `chege-photos`, `chege-models`, and `chege-backups` (`127.0.0.1:9000` / `:9001`).
+- **MySQL 8.4 (`chege-photos-mysql`)**: Relational metadata, users, photos, albums, captions, and transcripts (`127.0.0.1:3306`).
+- **Redis 7 (`chege-photos-redis`)**: Sessions, cache, and async ML scan queue (`127.0.0.1:6379`).
+- **Qdrant (`chege-photos-qdrant`)**: 768-d SigLIP + 512-d ArcFace HNSW vector engine (`127.0.0.1:6333` / `:6334`).
+- **Dozzle (`chege-photos-dozzle`)**: Real-time read-only container log console (`127.0.0.1:8888`, exposed at `/logs*` behind Caddy basic auth).
 
-One-click automated deployment:
+One-click deployment (automatically runs `scripts/init-env.sh` to generate unique dynamic secrets and auto-detects NVIDIA GPU via `docker-compose.gpu.yml`):
 ```bash
 bash scripts/deploy.sh
 ```
 
-Or start services manually with Docker Compose:
+Fast restart without rebuilding images:
 ```bash
-docker compose up --build -d
+bash scripts/deploy.sh --fast
 ```
 
 ---
 
-## 3. Container Cron Service
+## 2. Local Multi-App Development (`scripts/deploy-local.sh`)
 
-Background CLI commands (`spark cron:run`) are managed by the container's built-in cron daemon configured in `/etc/cron.d/photos-cron`. It executes every minute, checking database settings for scheduled maintenance tasks (`trash:purge`, `cloud:sync`, `ml:cluster`).
+When running multiple Docker stacks side-by-side on a single workstation, use deterministic slot ports (`1<SLOT>xxx`, default Slot 1 = `11xxx`) via `.env.local` and `docker-compose.dev.yml`:
 
-Cron execution failures and output stream in real time to the container's stdout/stderr, visible in Docker logs.
+```bash
+bash scripts/deploy-local.sh            # Slot 1: HTTP :11080, HTTPS :11443, MySQL :11306, ML :11800
+bash scripts/deploy-local.sh --fast     # Skip image rebuild
+bash scripts/deploy-local.sh --slot 3   # Isolate on Slot 3 (13xxx)
+```
+
+Internal container-to-container ports remain unchanged on `chege-photos-net`.
 
 ---
 
-## 4. Two-Tier Logging & Observability Architecture
+## 3. Tiered Docker Scaling Blueprint
 
-Chege Photos Platform implements a low-overhead, two-tier logging design:
+| Tier | Target Users | Topology | Key Docker Adjustments |
+| :--- | :--- | :--- | :--- |
+| **Tier 1: Household / Family (Default)** | **1 – 20 users** | Single host (`docker-compose.yml`), 8–16 GB RAM, CPU or 1x consumer GPU | Default memory caps (`WEB 1g`, `ML 6g`, `MYSQL 1.5g`, `QDRANT 1g`, `MINIO 512m`) |
+| **Tier 2: Vertical Scaling** | **20 – 100+ users** | Larger single VM / bare-metal host (32–64 GB RAM + NVIDIA GPU) | Raise `*_MEM_LIMIT` in `.env`, enable `docker-compose.gpu.yml` (CUDA `float16`), increase PHP-FPM `pm.max_children` & InnoDB buffer pool |
+| **Tier 3: Horizontal & Multi-Host** | **100s – 1,000s of users** | Multi-container replicas + dedicated GPU/storage nodes | Scale stateless `web` and `ml` replicas; externalize MinIO/S3, MySQL, and Qdrant |
 
-### Tier 1: Application Streaming & Host CLI Diagnostics
-* **WebApp (PHP / CodeIgniter 4)**: Configured with `ErrorlogHandler` in `Logger.php`, streaming all framework exceptions, database query errors, and warnings directly to Docker container `stderr`.
-* **ML Microservice (FastAPI / PyTorch)**: HTTP middleware tracks microsecond request duration (`duration_ms`), client IP, status codes, and logs full tracebacks for unhandled exceptions.
-* **Log Rotation**: Hard-capped in `docker-compose.yml` (`json-file`, max 20MB x 5 files per container) to permanently prevent GCP VM disk exhaustion.
-* **Host CLI Diagnostics (`scripts/logs.sh`)**:
+### How Horizontal Scaling Works in Docker
+1. **Stateless Web Replicas (`web`):** Because `chege-photos-web` stores zero local media (MinIO-primary) and keeps sessions in Redis, you can scale PHP-FPM horizontally (`docker compose up -d --scale web=3`) behind Caddy's `php_fastcgi` load balancing (removing `container_name` on scaled services or deploying via Docker Swarm / Kubernetes).
+2. **Stateless ML Worker Pool (`ml`):** Multiple `ml` replicas (`--scale ml=2` or dedicated GPU servers pointed to via `ML_URL`) consume jobs concurrently from the shared Redis `BLPOP` queue (`chege:ml:scan:queue`) with zero duplicate work and pull weights from `minio://chege-models/`.
+3. **Data & Storage Tier Scaling:**
+   - **Object Storage:** Swap single-node MinIO for distributed multi-node MinIO or managed S3/R2/GCS by updating `S3_ENDPOINT` and credentials — zero application code changes.
+   - **Relational DB:** Move MySQL to a managed primary + read-replica topology (`DB_HOST`).
+   - **Vector DB:** Enable Qdrant distributed/sharded cluster mode with HNSW memory-mapped (`mmap`) storage for millions of embeddings.
+
+> **Privacy at Scale:** Horizontal scaling never relaxes tenant boundaries — every replica enforces strict `user_id` scoping in MySQL, mandatory `user_id` Qdrant payload filtering, and authenticated MinIO streaming. See [Threat Model & Data Governance](threat-model.md).
+
+---
+
+## 4. Two-Tier Logging & Observability
+
+### Tier 1: Container Stdout/Stderr & Host CLI (`scripts/logs.sh`)
+- **Log Rotation**: Hard-capped in `docker-compose.yml` (`json-file`, max `20m` x 5 files per container).
+- **Host CLI Diagnostics**:
   ```bash
-  # Live tail across all containers with colored tags:
-  bash scripts/logs.sh
-
-  # Tail a specific service:
-  bash scripts/logs.sh web
-  bash scripts/logs.sh ml
-  bash scripts/logs.sh minio
-
-  # System-wide scan for errors and tracebacks:
-  bash scripts/logs.sh --errors
-
-  # Export compressed diagnostic bundle for troubleshooting:
-  bash scripts/logs.sh --dump
+  bash scripts/logs.sh            # Live tail across all containers
+  bash scripts/logs.sh web        # Tail a specific service (web, ml, caddy, minio)
+  bash scripts/logs.sh --errors   # Scan for errors and tracebacks
+  bash scripts/logs.sh --dump     # Export diagnostic bundle
   ```
 
-### Tier 2: Real-Time Visual Log Inspection (Dozzle Web UI)
-* Accessible via browser at `http://<GCP-VM-IP>:8888` (configurable via `DOZZLE_PORT` in `.env`).
-* Consumes under 20MB of host RAM without external database dependencies.
-* Connects read-only to `/var/run/docker.sock:ro` with split-screen multi-container views, live search, and regex filtering.
+### Tier 2: Real-Time Visual Log Inspection (Dozzle)
+- Bound to `127.0.0.1:8888` (or `11888` in Slot 1) and proxied over HTTPS at `/logs*` with Caddy `basic_auth`.
+- Mounts `/var/run/docker.sock:ro` with split-screen live search and low memory overhead (`128m` cap).

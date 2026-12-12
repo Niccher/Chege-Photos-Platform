@@ -13,12 +13,14 @@ def _build_lightweight_app():
     from fastapi import Depends, FastAPI
     from app.auth import get_api_key
     from app.main import log_request_lifecycle, root_health
+    from app.api.faces import router as faces_router
     from app.api.models import router as models_router
     from app.api.search import router as search_router
 
     app = FastAPI()
     app.middleware("http")(log_request_lifecycle)
     app.get("/health")(root_health)
+    app.include_router(faces_router, dependencies=[Depends(get_api_key)])
     app.include_router(models_router, dependencies=[Depends(get_api_key)])
     app.include_router(search_router, dependencies=[Depends(get_api_key)])
     return app
@@ -85,3 +87,31 @@ def test_exif_transpose_image_loader():
         loaded = load_rgb_image(img_path)
         assert loaded.mode == "RGB"
         assert loaded.size == (20, 40)
+
+
+def test_face_cluster_requires_positive_user_id(client: TestClient):
+    from app.config import settings
+
+    resp_missing = client.post(
+        "/api/v1/faces/cluster",
+        headers={"X-API-KEY": settings.ml_api_key},
+    )
+    assert resp_missing.status_code == 422
+
+    resp_zero = client.post(
+        "/api/v1/faces/cluster",
+        params={"user_id": 0},
+        headers={"X-API-KEY": settings.ml_api_key},
+    )
+    assert resp_zero.status_code == 422
+
+
+def test_face_search_requires_positive_user_id(client: TestClient):
+    from app.config import settings
+
+    resp_missing = client.post(
+        "/api/v1/faces/search",
+        files={"file": ("probe.jpg", b"not-an-image", "image/jpeg")},
+        headers={"X-API-KEY": settings.ml_api_key},
+    )
+    assert resp_missing.status_code == 422
