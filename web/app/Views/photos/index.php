@@ -34,12 +34,35 @@ if (isset($album) && ! empty($album['is_smart'])) {
     </div>
 <?php endif; ?>
 
-<?php if (!empty($searchQuery) && empty($photos)): ?>
+<?php if (! empty($activeTag)): ?>
+    <?php
+    $catMeta = ($tagCategoryMeta ?? [])[$activeCategory ?? ''] ?? null;
+    $displayTag = ucwords(str_replace('_', ' ', (string) $activeTag));
+    ?>
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 px-3 py-2 rounded-3" style="background: rgba(26, 115, 232, 0.12); border: 1px solid rgba(26, 115, 232, 0.35);">
+        <div class="d-flex align-items-center gap-2">
+            <i class="bi <?= esc($catMeta['icon'] ?? 'bi-tag-fill') ?>" style="color: <?= esc($catMeta['color'] ?? '#4285f4') ?>;"></i>
+            <span class="small fw-semibold">
+                Filtered by <?= $catMeta ? esc($catMeta['label']) . ' · ' : 'Tag: ' ?><strong><?= esc($displayTag) ?></strong>
+            </span>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <a href="<?= base_url('explore') ?>" class="btn btn-sm btn-outline-secondary rounded-pill px-3">
+                <i class="bi bi-compass me-1"></i>Explore
+            </a>
+            <a href="<?= base_url('photos') ?>" class="btn btn-sm btn-outline-primary rounded-pill px-3">
+                <i class="bi bi-x-lg me-1"></i>Clear Filter
+            </a>
+        </div>
+    </div>
+<?php endif; ?>
+
+<?php if ((!empty($searchQuery) || !empty($activeTag)) && empty($photos)): ?>
     <div class="text-center py-5">
         <i class="bi bi-search" style="font-size: 4rem; color: #dee2e6;"></i>
         <h3 class="mt-3 text-muted">No results found</h3>
-        <p class="text-muted">We couldn't find any photos matching "<?= esc($searchQuery) ?>".</p>
-        <a href="<?= base_url() ?>" class="btn btn-link text-decoration-none">Clear search</a>
+        <p class="text-muted">We couldn't find any photos matching "<?= esc(!empty($activeTag) ? $activeTag : $searchQuery) ?>".</p>
+        <a href="<?= base_url('photos') ?>" class="btn btn-link text-decoration-none">Clear filter</a>
     </div>
 <?php elseif (empty($photos)): ?>
     <div class="text-center py-5">

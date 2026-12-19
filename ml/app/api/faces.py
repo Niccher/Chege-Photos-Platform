@@ -365,12 +365,18 @@ def process_photo_pipeline_sync(
             from app.ml import object_detection
             from app.database import PhotoTag
             tags = object_detection.detect_objects(str(photo_path))
-            db.query(PhotoTag).filter(PhotoTag.photo_id == photo_id).delete()
+            # Only replace YOLO tags so manual user tags and SigLIP scene tags are preserved
+            db.query(PhotoTag).filter(
+                PhotoTag.photo_id == photo_id,
+                PhotoTag.source == "yolov8n",
+            ).delete(synchronize_session=False)
             for t in tags:
                 pt = PhotoTag(
                     photo_id=photo_id,
                     tag=t["tag"],
-                    confidence=t["confidence"]
+                    category=t.get("category", "objects"),
+                    source="yolov8n",
+                    confidence=t["confidence"],
                 )
                 db.add(pt)
             db.execute(
@@ -380,7 +386,7 @@ def process_photo_pipeline_sync(
         except Exception as exc:
             log.error("Object detection failed for photo %d: %s", photo_id, exc)
 
-    # 3. Semantic Search (SigLIP 768-d)
+    # 3. Semantic Search (SigLIP 768-d) + Zero-Shot Scene/Geography Tagging
     if scan_clip:
         try:
             from app.ml import semantic_search
@@ -398,6 +404,28 @@ def process_photo_pipeline_sync(
                     }
                 )]
             )
+            # Reuse the 768-d embedding immediately for <1ms zero-shot scene/geography tagging
+            if scan_tags:
+                try:
+                    from app.ml import scene_tagging
+                    from app.database import PhotoTag
+                    scene_tags = scene_tagging.classify_embedding(siglip_emb)
+                    db.query(PhotoTag).filter(
+                        PhotoTag.photo_id == photo_id,
+                        PhotoTag.source == "siglip",
+                    ).delete(synchronize_session=False)
+                    for st in scene_tags:
+                        db.add(
+                            PhotoTag(
+                                photo_id=photo_id,
+                                tag=str(st["tag"]),
+                                category=str(st["category"]),
+                                source="siglip",
+                                confidence=float(st["confidence"]),
+                            )
+                        )
+                except Exception as scene_exc:
+                    log.warning("SigLIP scene tagging failed for photo %d: %s", photo_id, scene_exc)
             try:
                 db.execute(
                     text(f"UPDATE `{_db_schema}`.tbl_photos SET scanned_clip = 1, embedding_model = :em WHERE id = :pid"),

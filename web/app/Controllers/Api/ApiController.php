@@ -19,6 +19,9 @@ class ApiController extends BaseController
                 'support_email'          => setting('App.supportEmail') ?? 'support@chegephotos.com',
                 'max_upload_size_mb'     => (int) (setting('App.maxUploadSizeMb') ?: 500),
                 'max_batch_upload_count' => (int) (setting('App.maxBatchUploadCount') ?: 50),
+                'chunk_size_bytes'       => \App\Controllers\ChunkedUpload::getConfiguredChunkSizeBytes(),
+                'chunk_threshold_bytes'  => \App\Controllers\ChunkedUpload::getConfiguredThresholdBytes(),
+                'max_concurrent_uploads' => \App\Controllers\ChunkedUpload::getMaxConcurrentPerUser(),
                 'allowed_extensions'     => setting('App.allowedExtensions') ?: 'jpg,jpeg,png,webp,heic,tiff,mp4,mov,m4v,webm,mkv,avi',
                 'default_storage_limit'  => (int) (setting('App.storageLimit') ?: 1073741824),
                 'allow_registration'     => (bool) (setting('Auth.allowRegistration') ?? true),
@@ -26,6 +29,7 @@ class ApiController extends BaseController
                 'date_format'            => setting('App.dateFormat') ?? 'Y-m-d',
                 'capabilities'           => [
                     'video_upload'     => true,
+                    'chunked_upload'   => true,
                     'face_recognition' => true,
                     'semantic_search'  => true,
                     'object_tagging'   => true,

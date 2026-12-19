@@ -250,7 +250,74 @@
     </div>
 </div>
 
-<!-- 6. Year-over-Year Growth -->
+<!-- 6. AI Content Insights (SigLIP + YOLOv8n Categories & Top Tags) -->
+<?php
+$aiCategoryStats = $aiCategoryStats ?? [];
+$topAiTags       = $topAiTags ?? [];
+$aiScanCoverage  = $aiScanCoverage ?? ['images_total' => 0, 'tags' => 0, 'semantic' => 0, 'faces' => 0, 'captions' => 0];
+$imgDenom        = max((int) ($aiScanCoverage['images_total'] ?? 0), 1);
+?>
+<div class="row g-4 mb-5">
+    <div class="col-lg-5">
+        <div class="card border-0 shadow-sm rounded-4 h-100 p-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h6 class="mb-0 fw-bold">AI Category Breakdown</h6>
+                <a href="<?= base_url('explore') ?>" class="small text-decoration-none fw-semibold">Browse in Explore <i class="bi bi-chevron-right"></i></a>
+            </div>
+            <?php if (! empty($aiCategoryStats)): ?>
+                <div style="height: 220px;" class="mb-3">
+                    <canvas id="aiCategoryChart"></canvas>
+                </div>
+            <?php else: ?>
+                <div class="text-center py-4 text-muted small">
+                    <i class="bi bi-tags fs-2 d-block mb-2"></i>
+                    <span>No AI tags recorded yet. Scan or backfill photos to populate category insights.</span>
+                </div>
+            <?php endif; ?>
+
+            <h6 class="small fw-bold text-uppercase text-muted mb-2 mt-2" style="letter-spacing: 0.5px;">AI Scan Coverage</h6>
+            <?php
+            $coverageBars = [
+                ['label' => 'Object & Scene Tags', 'count' => (int) ($aiScanCoverage['tags'] ?? 0),     'color' => 'bg-success'],
+                ['label' => 'SigLIP Semantic',     'count' => (int) ($aiScanCoverage['semantic'] ?? 0), 'color' => 'bg-info'],
+                ['label' => 'Faces & People',      'count' => (int) ($aiScanCoverage['faces'] ?? 0),    'color' => 'bg-primary'],
+                ['label' => 'Florence-2 Captions', 'count' => (int) ($aiScanCoverage['captions'] ?? 0), 'color' => 'bg-warning'],
+            ];
+            ?>
+            <?php foreach ($coverageBars as $bar): ?>
+                <?php $pct = min(100, round($bar['count'] / $imgDenom * 100)); ?>
+                <div class="mb-2">
+                    <div class="d-flex justify-content-between small mb-1" style="font-size: 0.75rem;">
+                        <span class="text-muted"><?= esc($bar['label']) ?></span>
+                        <span class="fw-semibold"><?= number_format($bar['count']) ?> / <?= number_format((int) ($aiScanCoverage['images_total'] ?? 0)) ?> (<?= $pct ?>%)</span>
+                    </div>
+                    <div class="progress rounded-pill" style="height: 6px;">
+                        <div class="progress-bar <?= $bar['color'] ?> rounded-pill" style="width: <?= $pct ?>%;"></div>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+        </div>
+    </div>
+    <div class="col-lg-7">
+        <div class="card border-0 shadow-sm rounded-4 h-100 p-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h6 class="mb-0 fw-bold">Top 10 AI Tags <span class="small text-muted fw-normal">(click a bar to view photos)</span></h6>
+            </div>
+            <?php if (! empty($topAiTags)): ?>
+                <div style="height: 310px;">
+                    <canvas id="topAiTagsChart"></canvas>
+                </div>
+            <?php else: ?>
+                <div class="text-center py-5 text-muted">
+                    <i class="bi bi-bar-chart fs-2 d-block mb-2"></i>
+                    <span>No tags available yet. Tags appear here as SigLIP and YOLOv8 classify your library.</span>
+                </div>
+            <?php endif; ?>
+        </div>
+    </div>
+</div>
+
+<!-- 7. Year-over-Year Growth -->
 <div class="row g-4 mb-5">
     <div class="col-12">
         <div class="card border-0 shadow-sm rounded-4 p-4">
@@ -360,6 +427,79 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         }
     });
+
+    // AI Category Breakdown Doughnut Chart
+    const aiCategoryStats = <?= json_encode($aiCategoryStats ?? []) ?>;
+    const aiCatCanvas = document.getElementById('aiCategoryChart');
+    if (aiCatCanvas && aiCategoryStats.length > 0) {
+        new Chart(aiCatCanvas.getContext('2d'), {
+            type: 'doughnut',
+            data: {
+                labels: aiCategoryStats.map(c => c.label),
+                datasets: [{
+                    data: aiCategoryStats.map(c => c.photo_count),
+                    backgroundColor: aiCategoryStats.map(c => c.color),
+                    borderWidth: 0
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                cutout: '62%',
+                plugins: {
+                    legend: { position: 'right', labels: { boxWidth: 10, padding: 12, font: { size: 11 } } }
+                }
+            }
+        });
+    }
+
+    // Top 10 AI Tags Horizontal Bar Chart
+    const topAiTags = <?= json_encode($topAiTags ?? []) ?>;
+    const topTagsCanvas = document.getElementById('topAiTagsChart');
+    if (topTagsCanvas && topAiTags.length > 0) {
+        new Chart(topTagsCanvas.getContext('2d'), {
+            type: 'bar',
+            data: {
+                labels: topAiTags.map(t => t.name),
+                datasets: [{
+                    label: 'Photos',
+                    data: topAiTags.map(t => t.count),
+                    backgroundColor: topAiTags.map(t => t.color),
+                    borderRadius: 6,
+                    barPercentage: 0.65
+                }]
+            },
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                maintainAspectRatio: false,
+                onClick: function(_, elements) {
+                    if (elements.length > 0) {
+                        const item = topAiTags[elements[0].index];
+                        if (item && item.tag) {
+                            window.location.href = BASE_URL + 'photos?tag=' + encodeURIComponent(item.tag) + '&category=' + encodeURIComponent(item.category || 'objects');
+                        }
+                    }
+                },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        backgroundColor: '#fff',
+                        titleColor: '#1a1b1e',
+                        bodyColor: '#5f6368',
+                        borderColor: '#e0e0e0',
+                        borderWidth: 1,
+                        padding: 10,
+                        displayColors: false
+                    }
+                },
+                scales: {
+                    x: { beginAtZero: true, grid: { color: '#f1f3f4', drawBorder: false }, ticks: { color: '#bdc1c6', precision: 0 } },
+                    y: { grid: { display: false, drawBorder: false }, ticks: { color: '#9aa0a6' } }
+                }
+            }
+        });
+    }
 
     // Year-over-Year Chart
     const yearlyCtx = document.getElementById('yearlyChart').getContext('2d');

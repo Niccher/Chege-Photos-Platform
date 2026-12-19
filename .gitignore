@@ -1,39 +1,71 @@
-# Environments
+# Environments & Secrets (NEVER commit)
 .env
 .env.*
 !.env.example
 !.env.local.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.jks
+*.keystore
+web/writable/cron_env.sh
 
-# IDEs
+# IDEs & Editors
 .idea/
 .vscode/
 *.swp
 *.swo
+*~
 
 # Universal Dependencies
 vendor/
 node_modules/
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
 .venv/
 venv/
 env/
 
-# Build
+# Build, Docs & Tooling Caches
 build/
 dist/
+site/
+web/build/
+web/phpunit.xml
+.phpunit.cache/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.egg-info/
+.eggs/
 *.apk
 *.aab
 *.jar
 *.war
 
-# Logs and DB
+# Logs, Backups, Temp & Local DBs
 logs/
 *.log
 *.sqlite
 *.sqlite3
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.sql.gz
+*.bak
+*.tmp
+*.temp
+*.orig
+dump.rdb
 
-# Web (CodeIgniter 4) Writable and Uploads
+# Web (CodeIgniter 4) Vendor, Writable & Runtime Artifacts
 web/vendor/
 web/writable/cache/*
 web/writable/debugbar/*
@@ -42,15 +74,24 @@ web/writable/session/*
 web/writable/uploads/*
 web/writable/exports/*
 web/writable/backups/*
+web/writable/vault/*
+web/writable/downloads/*
 !web/writable/cache/.gitkeep
+!web/writable/cache/index.html
 !web/writable/debugbar/.gitkeep
+!web/writable/debugbar/index.html
 !web/writable/logs/.gitkeep
+!web/writable/logs/index.html
 !web/writable/session/.gitkeep
+!web/writable/session/index.html
 !web/writable/uploads/.gitkeep
+!web/writable/uploads/index.html
 !web/writable/exports/.gitkeep
 !web/writable/backups/.gitkeep
+!web/writable/vault/.gitkeep
+!web/writable/downloads/.gitkeep
 
-# Public user-uploaded content
+# Public user-uploaded content (Stateless MinIO-primary storage)
 web/public/uploads/*
 web/public/thumbnails/*
 !web/public/uploads/.gitkeep
@@ -61,25 +102,20 @@ ml/.venv/
 ml/venv/
 ml/__pycache__/
 ml/*.pyc
-ml/models/
-ml/wheels/
+/ml/models/
+/ml/wheels/
 wheels/
 *.whl
 *.onnx
 *.safetensors
 *.bin
 *.pt
+*.pth
 *.gguf
-
-# Writable vault, downloads, MkDocs build & backups
-web/writable/vault/*
-web/writable/downloads/*
-!web/writable/vault/.gitkeep
-!web/writable/downloads/.gitkeep
-site/
-*.sql.gz
-*.bak
+*.ckpt
+*.h5
 
 # OS
 .DS_Store
 Thumbs.db
+Desktop.ini

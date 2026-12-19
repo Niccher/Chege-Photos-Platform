@@ -57,14 +57,19 @@
                         <span class="text-muted small">Semantic Vision Transformer: Powers natural-language search (e.g. 'sunset at the beach', 'kids playing soccer'). Selecting a model hot-reloads transformer weights dynamically into RAM. Requires 512-dimensional output to match Qdrant.</span>
                     </div>
 
-                    <!-- YOLOv8 Object Detection Threshold -->
+                    <!-- YOLOv8 Object Detection & SigLIP Scene Tagging -->
                     <div class="mb-4">
-                        <div class="d-flex justify-content-between align-items-center mb-1">
+                        <div class="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-2">
                             <label class="form-label small fw-bold mb-0">YOLOv8 Tagging Threshold</label>
-                            <span class="badge bg-primary rounded-pill" id="objThreshValue"><?= esc($settings['objectDetThresh']) ?></span>
+                            <div class="d-flex align-items-center gap-2">
+                                <button type="button" class="btn btn-sm btn-outline-info rounded-pill px-3 py-0 fw-semibold" id="btnBackfillSceneTags">
+                                    <i class="bi bi-tags me-1"></i> Backfill Scene &amp; Geography Tags
+                                </button>
+                                <span class="badge bg-primary rounded-pill" id="objThreshValue"><?= esc($settings['objectDetThresh']) ?></span>
+                            </div>
                         </div>
                         <input type="range" class="form-range" name="objectDetThresh" min="0.1" max="1.0" step="0.05" value="<?= esc($settings['objectDetThresh']) ?>" id="objThreshSlider">
-                        <span class="text-muted small">Object &amp; Scene Tagging Confidence: Minimum certainty required to auto-assign searchable COCO labels (vehicles, animals, food, nature, electronics) during upload.</span>
+                        <span class="text-muted small">Object &amp; Scene Tagging Confidence: Minimum certainty required to auto-assign searchable COCO labels during upload. Use <strong>Backfill Scene &amp; Geography Tags</strong> to classify existing Qdrant SigLIP embeddings into Geography, Pets, Moments, and Places without re-downloading images.</span>
                     </div>
 
                     <!-- Sensitive Content & Moderation (NSFW) Section -->
@@ -842,6 +847,31 @@
 
         $('#nsfwThreshSlider').on('input', function() {
             $('#nsfwThreshValue').text(parseFloat($(this).val()).toFixed(2));
+        });
+
+        // Trigger SigLIP Scene & Geography Tag Backfill (reads vectors directly from Qdrant)
+        $('#btnBackfillSceneTags').on('click', function() {
+            var btn = $(this);
+            var originalHtml = btn.html();
+            promptConfirmation(
+                "Backfill Scene & Geography Tags?",
+                "This classifies all existing photos already indexed in Qdrant into Geography, Pets, Moments, and Places tags using SigLIP without re-downloading images or altering manual tags.",
+                function() {
+                    btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span> Backfilling...');
+                    $.post(BASE_URL + 'admin/ml/backfill-scene-tags', function(res) {
+                        btn.prop('disabled', false).html(originalHtml);
+                        if (res.status === 'success') {
+                            showToast(res.message, 'success');
+                        } else {
+                            showToast(res.message || 'Backfill failed', 'danger');
+                        }
+                    }).fail(function(xhr) {
+                        btn.prop('disabled', false).html(originalHtml);
+                        var err = xhr.responseJSON ? xhr.responseJSON.message : 'HTTP error ' + xhr.status;
+                        showToast('Scene tag backfill failed: ' + err, 'danger');
+                    });
+                }
+            );
         });
 
         // Trigger NSFW Background Sweep

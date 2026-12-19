@@ -61,21 +61,64 @@
 }
 
 /* Things & Scenes Cards */
+.tag-category-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+.tag-cat-pill {
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    border: 1px solid var(--border-color, rgba(255,255,255,0.12));
+    background: rgba(255,255,255,0.03);
+    color: inherit;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: all 0.18s ease;
+}
+.tag-cat-pill:hover {
+    border-color: #1a73e8;
+    background: rgba(26, 115, 232, 0.12);
+}
+.tag-cat-pill.active {
+    background: #1a73e8;
+    border-color: #1a73e8;
+    color: #fff;
+}
 .things-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
     gap: 12px;
 }
 .thing-card {
     border-radius: 14px;
     overflow: hidden;
     position: relative;
-    height: 110px;
+    height: 116px;
     text-decoration: none;
     color: #fff;
     background: #222;
     border: 1px solid rgba(255,255,255,0.1);
     transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.thing-badge {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    font-size: 0.62rem;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(0,0,0,0.62);
+    backdrop-filter: blur(4px);
+    color: #fff;
+    z-index: 2;
+    pointer-events: none;
 }
 .thing-card:hover {
     transform: translateY(-3px);
@@ -253,18 +296,59 @@
 </div>
 
 <!-- ══════════════════════════════════════════════════════════════════════════
-     SECTION 3: THINGS & SCENES (YOLO & CLIP Categorization)
+     SECTION 3: THINGS, SCENES & GEOGRAPHY (SigLIP + YOLOv8n Categorization)
      ══════════════════════════════════════════════════════════════════════════ -->
-<?php if (!empty($thingsCategories)): ?>
-    <div class="mb-5">
-        <div class="d-flex justify-content-between align-items-center mb-3 px-1">
-            <span class="hub-title"><i class="bi bi-tags me-1 text-warning"></i> Things &amp; Scenes (AI Vision)</span>
-            <span class="text-muted small"><?= count($thingsCategories) ?> categories</span>
+<?php
+$tagCategoryMeta = $tagCategoryMeta ?? [];
+$groupedTags     = $groupedTags ?? [];
+$hasAnyTags      = ! empty($thingsCategories);
+?>
+<div class="mb-5">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 px-1">
+        <span class="hub-title"><i class="bi bi-tags me-1 text-warning"></i> Scenes, Geography &amp; Things (AI Vision)</span>
+        <div class="d-flex align-items-center gap-3">
+            <?php if ($hasAnyTags): ?>
+                <span class="text-muted small"><?= count($thingsCategories) ?> top tags</span>
+            <?php endif; ?>
+            <a href="<?= base_url('analytics') ?>" class="text-decoration-none small text-primary fw-semibold">
+                AI Breakdown <i class="bi bi-chevron-right"></i>
+            </a>
         </div>
-        <div class="things-grid">
+    </div>
+
+    <?php if ($hasAnyTags): ?>
+        <!-- Category Filter Tabs -->
+        <div class="tag-category-tabs" role="tablist" aria-label="AI Tag Categories">
+            <button type="button" class="tag-cat-pill active" data-tag-tab="all" role="tab" aria-selected="true">
+                <i class="bi bi-grid"></i>
+                <span>All</span>
+                <span class="badge bg-dark bg-opacity-50 rounded-pill"><?= count($thingsCategories) ?></span>
+            </button>
+            <?php foreach ($tagCategoryMeta as $catKey => $meta): ?>
+                <?php $catItems = $groupedTags[$catKey] ?? []; ?>
+                <?php if (! empty($catItems)): ?>
+                    <button type="button" class="tag-cat-pill" data-tag-tab="<?= esc($catKey) ?>" role="tab" aria-selected="false">
+                        <i class="bi <?= esc($meta['icon']) ?>" style="color: <?= esc($meta['color']) ?>;"></i>
+                        <span><?= esc($meta['label']) ?></span>
+                        <span class="badge bg-dark bg-opacity-50 rounded-pill"><?= count($catItems) ?></span>
+                    </button>
+                <?php endif; ?>
+            <?php endforeach; ?>
+        </div>
+
+        <!-- All Tags Panel -->
+        <div class="things-grid tag-cat-panel" data-tag-panel="all">
             <?php foreach ($thingsCategories as $cat): ?>
-                <a href="<?= base_url('photos?q=' . urlencode($cat['tag'])) ?>" class="thing-card">
-                    <img src="<?= esc($cat['cover_url']) ?>" alt="<?= esc($cat['name']) ?>" loading="lazy">
+                <?php $cMeta = $tagCategoryMeta[$cat['category'] ?? 'objects'] ?? null; ?>
+                <a href="<?= base_url('photos?tag=' . urlencode($cat['tag']) . '&category=' . urlencode($cat['category'] ?? 'objects')) ?>" class="thing-card">
+                    <?php if ($cMeta): ?>
+                        <span class="thing-badge">
+                            <i class="bi <?= esc($cMeta['icon']) ?> me-1" style="color: <?= esc($cMeta['color']) ?>;"></i><?= esc($cMeta['short_label']) ?>
+                        </span>
+                    <?php endif; ?>
+                    <?php if (! empty($cat['cover_url'])): ?>
+                        <img src="<?= esc($cat['cover_url']) ?>" alt="<?= esc($cat['name']) ?>" loading="lazy">
+                    <?php endif; ?>
                     <div class="thing-overlay">
                         <span class="thing-name"><?= esc($cat['name']) ?></span>
                         <span class="thing-count"><?= $cat['count'] ?> photo<?= $cat['count'] == 1 ? '' : 's' ?></span>
@@ -272,8 +356,36 @@
                 </a>
             <?php endforeach; ?>
         </div>
-    </div>
-<?php endif; ?>
+
+        <!-- Per-Category Panels -->
+        <?php foreach ($tagCategoryMeta as $catKey => $meta): ?>
+            <?php $catItems = $groupedTags[$catKey] ?? []; ?>
+            <?php if (! empty($catItems)): ?>
+                <div class="things-grid tag-cat-panel d-none" data-tag-panel="<?= esc($catKey) ?>">
+                    <?php foreach ($catItems as $cat): ?>
+                        <a href="<?= base_url('photos?tag=' . urlencode($cat['tag']) . '&category=' . urlencode($catKey)) ?>" class="thing-card">
+                            <?php if (! empty($cat['cover_url'])): ?>
+                                <img src="<?= esc($cat['cover_url']) ?>" alt="<?= esc($cat['name']) ?>" loading="lazy">
+                            <?php endif; ?>
+                            <div class="thing-overlay">
+                                <span class="thing-name"><?= esc($cat['name']) ?></span>
+                                <span class="thing-count"><?= $cat['count'] ?> photo<?= $cat['count'] == 1 ? '' : 's' ?></span>
+                            </div>
+                        </a>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        <?php endforeach; ?>
+    <?php else: ?>
+        <div class="alert alert-dark border-secondary p-4 rounded-3 text-center mb-0 shadow-sm" style="background: rgba(255,255,255,0.03);">
+            <i class="bi bi-tags text-warning" style="font-size: 2rem;"></i>
+            <h6 class="fw-bold mt-2">No AI Scene or Object Tags Yet</h6>
+            <p class="text-muted small mb-0 mx-auto" style="max-width: 520px;">
+                Upload or scan photos to automatically classify geography (hills, beaches, forests), pets, moments, and objects using SigLIP and YOLOv8.
+            </p>
+        </div>
+    <?php endif; ?>
+</div>
 
 <!-- ══════════════════════════════════════════════════════════════════════════
      SECTION: EXPRESSIONS & EMOTIONS (Facial Emotion Classification)
@@ -324,6 +436,21 @@
 
 <script>
 document.addEventListener('DOMContentLoaded', function() {
+    // AI Tag Category Tabs
+    document.querySelectorAll('[data-tag-tab]').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            const target = this.getAttribute('data-tag-tab');
+            document.querySelectorAll('[data-tag-tab]').forEach(function(b) {
+                const isActive = b.getAttribute('data-tag-tab') === target;
+                b.classList.toggle('active', isActive);
+                b.setAttribute('aria-selected', isActive ? 'true' : 'false');
+            });
+            document.querySelectorAll('[data-tag-panel]').forEach(function(panel) {
+                panel.classList.toggle('d-none', panel.getAttribute('data-tag-panel') !== target);
+            });
+        });
+    });
+
     const locations = <?= json_encode($locations ?? []) ?>;
     const mapEl = document.getElementById('map');
     if (!mapEl || locations.length === 0) return;

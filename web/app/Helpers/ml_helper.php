@@ -239,3 +239,55 @@ if (! function_exists('probe_ml_url')) {
         ];
     }
 }
+
+if (! function_exists('enqueue_ml_photo_scan')) {
+    /**
+     * Pushes a photo/video ML scan job directly into Redis (`chege:ml:scan:queue`),
+     * matching `ml/app/ml/queue.py`'s `process_photo_pipeline_queued` contract.
+     * Takes <1ms, never drops jobs under load, and survives ML restarts.
+     */
+    function enqueue_ml_photo_scan(int $photoId, bool $isVideo = false, ?string $webappUrl = null): bool
+    {
+        $resolvedWebappUrl = $webappUrl ?: get_webapp_url();
+        $payload = json_encode([
+            'func'   => 'process_photo_pipeline_queued',
+            'args'   => [],
+            'kwargs' => [
+                'photo_id'     => $photoId,
+                'scan_faces'   => ! $isVideo,
+                'scan_tags'    => ! $isVideo,
+                'scan_clip'    => ! $isVideo,
+                'webapp_url'   => $resolvedWebappUrl,
+                'scan_nsfw'    => ! $isVideo,
+                'scan_caption' => ! $isVideo,
+                'scan_audio'   => $isVideo,
+            ],
+            'enqueued_at' => gmdate('c'),
+        ]);
+
+        if ($payload === false) {
+            return false;
+        }
+
+        if (class_exists(\Redis::class)) {
+            try {
+                $redisHost = (string) (env('REDIS_HOST') ?: getenv('REDIS_HOST') ?: 'redis');
+                $redisPort = (int) (env('REDIS_PORT') ?: getenv('REDIS_PORT') ?: 6379);
+                $redis = new \Redis();
+                if ($redis->connect($redisHost, $redisPort, 1.5)) {
+                    $redisPass = env('REDIS_PASSWORD') ?: getenv('REDIS_PASSWORD');
+                    if (! empty($redisPass)) {
+                        $redis->auth($redisPass);
+                    }
+                    $redis->rPush('chege:ml:scan:queue', $payload);
+                    $redis->close();
+                    return true;
+                }
+            } catch (\Throwable $e) {
+                log_message('warning', "[ML] Direct Redis enqueue failed for photo {$photoId}: " . $e->getMessage());
+            }
+        }
+
+        return false;
+    }
+}

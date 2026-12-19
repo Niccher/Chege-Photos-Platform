@@ -168,7 +168,8 @@ class StorageManager
 
         $fileSize = filesize($localPath);
         $mime = $mimeType ?: (function_exists('mime_content_type') ? mime_content_type($localPath) : null) ?: 'application/octet-stream';
-        $payloadHash = hash_file('sha256', $localPath);
+        // Use UNSIGNED-PAYLOAD to avoid a redundant full-file disk read pass before streaming to MinIO/S3
+        $payloadHash = 'UNSIGNED-PAYLOAD';
         $target = $this->resolveRequestTarget($cloudPath);
 
         $fp = fopen($localPath, 'rb');
@@ -205,6 +206,199 @@ class StorageManager
         }
 
         return ['success' => false, 'error' => "HTTP {$code}: " . ($err ?: substr((string)$response, 0, 250))];
+    }
+
+    /**
+     * Initiates an S3/MinIO Multipart Upload and returns the S3 UploadId.
+     */
+    public function initiateMultipartUpload(string $cloudPath, ?string $mimeType = null): array
+    {
+        $mime = $mimeType ?: 'application/octet-stream';
+        $target = $this->resolveRequestTarget($cloudPath);
+        $queryString = 'uploads=';
+        $payloadHash = hash('sha256', '');
+
+        $extraHeaders = [
+            'content-type' => $mime,
+        ];
+
+        $headers = $this->signV4('POST', $target['uri'], $target['host'], $payloadHash, $extraHeaders, $queryString);
+
+        $ch = curl_init("{$target['url']}?{$queryString}");
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => '',
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_TIMEOUT        => 30,
+            CURLOPT_CONNECTTIMEOUT => 10,
+        ]);
+
+        $response = curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+
+        if ($code >= 200 && $code < 300 && is_string($response)) {
+            if (preg_match('/<UploadId>([^<]+)<\/UploadId>/', $response, $m)) {
+                return [
+                    'success'   => true,
+                    'upload_id' => trim($m[1]),
+                    'key'       => ltrim($cloudPath, '/'),
+                ];
+            }
+            return ['success' => false, 'error' => 'S3 CreateMultipartUpload succeeded but UploadId missing in XML response'];
+        }
+
+        return ['success' => false, 'error' => "HTTP {$code}: " . ($err ?: substr((string)$response, 0, 250))];
+    }
+
+    /**
+     * Streams a single part (chunk) directly to an active S3/MinIO Multipart Upload.
+     */
+    public function uploadPart(string $cloudPath, string $s3UploadId, int $partNumber, string $localPartPath): array
+    {
+        if (!file_exists($localPartPath)) {
+            return ['success' => false, 'error' => "Local part file not found: {$localPartPath}"];
+        }
+
+        $partSize = filesize($localPartPath);
+        $target = $this->resolveRequestTarget($cloudPath);
+
+        // SigV4 canonical query string must be sorted by parameter name
+        $queryParams = [
+            'partNumber' => (string) $partNumber,
+            'uploadId'   => $s3UploadId,
+        ];
+        ksort($queryParams);
+        $queryString = http_build_query($queryParams, '', '&', PHP_QUERY_RFC3986);
+
+        $fp = fopen($localPartPath, 'rb');
+        if (!$fp) {
+            return ['success' => false, 'error' => "Cannot open part file: {$localPartPath}"];
+        }
+
+        $extraHeaders = [
+            'content-length' => $partSize,
+        ];
+
+        $headers = $this->signV4('PUT', $target['uri'], $target['host'], 'UNSIGNED-PAYLOAD', $extraHeaders, $queryString);
+        $etag = null;
+
+        $ch = curl_init("{$target['url']}?{$queryString}");
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_PUT            => true,
+            CURLOPT_INFILE         => $fp,
+            CURLOPT_INFILESIZE     => $partSize,
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_TIMEOUT        => 120,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_HEADERFUNCTION => function ($ch, $headerLine) use (&$etag) {
+                $len = strlen($headerLine);
+                $parts = explode(':', $headerLine, 2);
+                if (count($parts) === 2 && strtolower(trim($parts[0])) === 'etag') {
+                    $etag = trim($parts[1]);
+                }
+                return $len;
+            },
+        ]);
+
+        $response = curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        fclose($fp);
+
+        if ($code >= 200 && $code < 300 && !empty($etag)) {
+            return [
+                'success'     => true,
+                'part_number' => $partNumber,
+                'etag'        => $etag,
+                'size'        => $partSize,
+            ];
+        }
+
+        return ['success' => false, 'error' => "HTTP {$code}: " . ($err ?: substr((string)$response, 0, 250))];
+    }
+
+    /**
+     * Completes an S3/MinIO Multipart Upload using the ordered list of [part_number => etag].
+     *
+     * @param array<int|string, string> $parts Map of partNumber => ETag
+     */
+    public function completeMultipartUpload(string $cloudPath, string $s3UploadId, array $parts): array
+    {
+        if (empty($parts)) {
+            return ['success' => false, 'error' => 'No uploaded parts provided'];
+        }
+
+        ksort($parts, SORT_NUMERIC);
+        $xml = "<CompleteMultipartUpload>\n";
+        foreach ($parts as $partNumber => $etag) {
+            $cleanEtag = htmlspecialchars(trim((string) $etag), ENT_XML1, 'UTF-8');
+            $xml .= sprintf("  <Part><PartNumber>%d</PartNumber><ETag>%s</ETag></Part>\n", (int) $partNumber, $cleanEtag);
+        }
+        $xml .= "</CompleteMultipartUpload>";
+
+        $target = $this->resolveRequestTarget($cloudPath);
+        $queryString = http_build_query(['uploadId' => $s3UploadId], '', '&', PHP_QUERY_RFC3986);
+        $payloadHash = hash('sha256', $xml);
+
+        $extraHeaders = [
+            'content-type'   => 'application/xml',
+            'content-length' => strlen($xml),
+        ];
+
+        $headers = $this->signV4('POST', $target['uri'], $target['host'], $payloadHash, $extraHeaders, $queryString);
+
+        $ch = curl_init("{$target['url']}?{$queryString}");
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => $xml,
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_TIMEOUT        => 60,
+            CURLOPT_CONNECTTIMEOUT => 10,
+        ]);
+
+        $response = curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+
+        if ($code >= 200 && $code < 300 && is_string($response) && !str_contains($response, '<Error>')) {
+            return ['success' => true, 'url' => $target['url'], 'key' => ltrim($cloudPath, '/')];
+        }
+
+        return ['success' => false, 'error' => "HTTP {$code}: " . ($err ?: substr((string)$response, 0, 300))];
+    }
+
+    /**
+     * Aborts an S3/MinIO Multipart Upload so MinIO frees staged parts immediately.
+     */
+    public function abortMultipartUpload(string $cloudPath, string $s3UploadId): bool
+    {
+        $target = $this->resolveRequestTarget($cloudPath);
+        $queryString = http_build_query(['uploadId' => $s3UploadId], '', '&', PHP_QUERY_RFC3986);
+        $payloadHash = hash('sha256', '');
+
+        $headers = $this->signV4('DELETE', $target['uri'], $target['host'], $payloadHash, [], $queryString);
+
+        $ch = curl_init("{$target['url']}?{$queryString}");
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST  => 'DELETE',
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_TIMEOUT        => 15,
+            CURLOPT_CONNECTTIMEOUT => 5,
+        ]);
+
+        curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        return ($code >= 200 && $code < 300) || $code === 404;
     }
 
     /**

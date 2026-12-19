@@ -1,20 +1,31 @@
-# Environments
+# Environments & Secrets (NEVER bake into image)
 .env
 .env.*
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+writable/cron_env.sh
 
-# IDEs
+# IDEs & Editors
 .idea/
 .vscode/
+*.swp
+*.swo
+*~
 
-# Git
+# Git & Docs
 .git/
 .gitignore
+.dockerignore
+*.md
 
-# Dependencies
+# Dependencies & Caches
 vendor/
 node_modules/
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
 venv/
 env/
@@ -25,8 +36,10 @@ dist/
 
 # OS
 .DS_Store
+Thumbs.db
+Desktop.ini
 
-# Media Uploads & Thumbnails (Do not send gigabytes of user photos into Docker build context)
+# Media Uploads & Thumbnails (Stateless MinIO-primary — never send into Docker build context)
 public/uploads/*
 !public/uploads/.gitkeep
 public/thumbnails/*
@@ -37,13 +50,26 @@ writable/cache/*
 !writable/cache/.gitkeep
 writable/logs/*
 !writable/logs/.gitkeep
+!writable/logs/index.html
 writable/session/*
 !writable/session/.gitkeep
+!writable/session/index.html
 writable/debugbar/*
+!writable/debugbar/index.html
 writable/uploads/*
+!writable/uploads/index.html
+writable/exports/*
+writable/backups/*
+writable/vault/*
+writable/downloads/*
 
-# Test suites & artifacts
+# Test suites, backups & artifacts
 tests/
 phpunit.xml*
 .phpunit.cache/
 *.log
+*.bak
+*.tmp
+*.sql
+*.sql.gz
+*.zip

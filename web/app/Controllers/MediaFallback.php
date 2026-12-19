@@ -186,6 +186,30 @@ class MediaFallback extends BaseController
                     return $this->streamFile($localPath);
                 }
             }
+
+            // If thumbnail is not yet in MinIO because a chunked upload is still processing asynchronously,
+            // serve a non-cacheable SVG placeholder so browsers/Android never permanently cache a 404.
+            $pendingMinioPhoto = $db->table('tbl_photos')
+                ->groupStart()
+                    ->where('thumbnail_path', $relativePath)
+                    ->orWhere('thumbnail_path', '/' . $relativePath)
+                ->groupEnd()
+                ->where('storage_driver', 'minio')
+                ->where('deleted_at IS NULL', null, false)
+                ->countAllResults() > 0;
+
+            if ($pendingMinioPhoto) {
+                $svg = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">'
+                     . '<rect width="400" height="400" fill="#1e293b"/>'
+                     . '<circle cx="200" cy="185" r="28" fill="none" stroke="#94a3b8" stroke-width="5" stroke-dasharray="120 55"/>'
+                     . '<text x="200" y="250" text-anchor="middle" fill="#cbd5e1" font-family="sans-serif" font-size="16">Processing media…</text>'
+                     . '</svg>';
+                return $this->response
+                    ->setStatusCode(200)
+                    ->setHeader('Content-Type', 'image/svg+xml')
+                    ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+                    ->setBody($svg);
+            }
         }
 
         // 5. File not found anywhere

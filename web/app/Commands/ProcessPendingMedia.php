@@ -33,11 +33,16 @@ class ProcessPendingMedia extends BaseCommand
         if ($targetId) {
             $photos = $photoModel->where('id', (int) $targetId)->findAll();
         } else {
-            // Find photos missing SHA-256 or missing GCP sync
+            // Find photos missing SHA-256, missing dimensions/thumbnail/EXIF (chunked uploads), or missing GCP sync
             $photos = $photoModel
                 ->groupStart()
                     ->where('file_hash IS NULL', null, false)
                     ->orWhere('file_hash', '')
+                    ->orWhere('width IS NULL', null, false)
+                    ->orGroupStart()
+                        ->where('exif_data IS NULL', null, false)
+                        ->notLike('mime_type', 'video/', 'after')
+                    ->groupEnd()
                     ->orWhere('gcp_synced', 0)
                     ->orWhere('gcp_synced IS NULL', null, false)
                 ->groupEnd()
@@ -54,14 +59,129 @@ class ProcessPendingMedia extends BaseCommand
         CLI::write(sprintf('Processing %d pending media item(s)...', count($photos)), 'cyan');
 
         $processedHashes = 0;
+        $processedThumbs = 0;
         $syncedGcp       = 0;
 
         foreach ($photos as $photo) {
             $photoId  = (int) $photo['id'];
             $relPath  = ltrim($photo['path'], '/');
             $fullPath = is_file(FCPATH . $relPath) ? FCPATH . $relPath : WRITEPATH . $relPath;
+            $hasLocalFile = file_exists($fullPath);
 
-            if (! file_exists($fullPath)) {
+            // Stateless MinIO path: chunked uploads live only in MinIO until hydrated to ephemeral /tmp
+            if (! $hasLocalFile) {
+                $mimeType = (string) ($photo['mime_type'] ?? '');
+                $ext = strtolower(pathinfo($relPath, PATHINFO_EXTENSION));
+                $isVideoFile = str_starts_with($mimeType, 'video/') || in_array($ext, ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'], true);
+                $needsHash = empty($photo['file_hash']);
+                $needsThumbOrDims = empty($photo['width']) || (! empty($photo['thumbnail_path']) && $storageReady && ! $storageService->objectExists(ltrim((string) $photo['thumbnail_path'], '/')));
+                $needsMetadata = ! $isVideoFile && empty($photo['exif_data']);
+
+                if ($storageReady && ($photo['storage_driver'] ?? '') === 'minio' && ($needsHash || $needsThumbOrDims || $needsMetadata)) {
+                    $updates = $storageService->withTempObject($relPath, function (string $tmpPath) use ($photo, $storageService, $needsHash, $needsThumbOrDims, $needsMetadata, &$processedHashes, &$processedThumbs) {
+                        $itemUpdates = [];
+
+                        if ($needsHash) {
+                            $hash = hash_file('sha256', $tmpPath);
+                            if ($hash) {
+                                $itemUpdates['file_hash'] = $hash;
+                                $processedHashes++;
+                            }
+                        }
+
+                        if ($needsMetadata) {
+                            $meta = (new \App\Services\MetadataService())->extractFromFile($tmpPath);
+                            if (is_array($meta)) {
+                                $itemUpdates['exif_data'] = ! empty($meta['exif']) ? $meta['exif'] : '{}';
+                                if ($meta['lat'] !== null && ($photo['latitude'] === null || $photo['latitude'] === '')) {
+                                    $itemUpdates['latitude'] = $meta['lat'];
+                                }
+                                if ($meta['lng'] !== null && ($photo['longitude'] === null || $photo['longitude'] === '')) {
+                                    $itemUpdates['longitude'] = $meta['lng'];
+                                }
+                                if (! empty($meta['taken_at'])) {
+                                    $itemUpdates['taken_at'] = $meta['taken_at'];
+                                }
+                            } else {
+                                $itemUpdates['exif_data'] = '{}';
+                            }
+                        }
+
+                        if ($needsThumbOrDims) {
+                            $mimeType = (string) ($photo['mime_type'] ?? '');
+                            $ext = strtolower(pathinfo($tmpPath, PATHINFO_EXTENSION));
+                            $isVideo = str_starts_with($mimeType, 'video/') || in_array($ext, ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'], true);
+                            $isHeic = in_array($ext, ['heic', 'heif'], true) || str_contains($mimeType, 'heic') || str_contains($mimeType, 'heif');
+                            $thumbRel = ltrim((string) ($photo['thumbnail_path'] ?? ''), '/');
+                            $thumbTmp = rtrim(sys_get_temp_dir(), '/') . '/chege_thumb_' . bin2hex(random_bytes(8)) . '.jpg';
+
+                            try {
+                                $imageInfo = null;
+                                if ($isVideo) {
+                                    \App\Controllers\Photos::generateVideoThumbnail($tmpPath, $thumbTmp);
+                                    if (file_exists($thumbTmp) && filesize($thumbTmp) > 0) {
+                                        $imageInfo = @getimagesize($thumbTmp);
+                                    }
+                                } elseif ($isHeic) {
+                                    $heicJpg = rtrim(sys_get_temp_dir(), '/') . '/chege_heic_' . bin2hex(random_bytes(8)) . '.jpg';
+                                    @exec(sprintf('heif-convert %s %s 2>&1', escapeshellarg($tmpPath), escapeshellarg($heicJpg)));
+                                    if (file_exists($heicJpg) && filesize($heicJpg) > 0) {
+                                        $imageInfo = @getimagesize($heicJpg);
+                                        try {
+                                            \Config\Services::image()->withFile($heicJpg)->resize(400, 400, true, 'height')->save($thumbTmp);
+                                        } catch (\Throwable $e) {
+                                            @copy($heicJpg, $thumbTmp);
+                                        }
+                                        @unlink($heicJpg);
+                                    }
+                                } else {
+                                    $imageInfo = @getimagesize($tmpPath);
+                                    try {
+                                        \Config\Services::image()->withFile($tmpPath)->resize(400, 400, true, 'height')->save($thumbTmp);
+                                    } catch (\Throwable $e) {
+                                        @copy($tmpPath, $thumbTmp);
+                                    }
+                                }
+
+                                if ($imageInfo) {
+                                    $itemUpdates['width'] = $imageInfo[0];
+                                    $itemUpdates['height'] = $imageInfo[1];
+                                } else {
+                                    // Mark dimensions as 0 so we don't loop forever on undecodable files
+                                    $itemUpdates['width'] = 0;
+                                    $itemUpdates['height'] = 0;
+                                }
+
+                                if ($thumbRel !== '' && file_exists($thumbTmp) && filesize($thumbTmp) > 0) {
+                                    $thumbMime = str_ends_with(strtolower($thumbRel), '.webp') ? 'image/webp' : 'image/jpeg';
+                                    $thumbRes = $storageService->uploadFile($thumbTmp, $thumbRel, $thumbMime);
+                                    if (! empty($thumbRes['success'])) {
+                                        $processedThumbs++;
+                                    }
+                                }
+                            } finally {
+                                if (file_exists($thumbTmp)) {
+                                    @unlink($thumbTmp);
+                                }
+                            }
+                        }
+
+                        return $itemUpdates;
+                    });
+
+                    if (is_array($updates) && ! empty($updates)) {
+                        $photoModel->update($photoId, $updates);
+                        if (isset($updates['latitude']) || isset($updates['longitude'])) {
+                            try {
+                                cache()->delete('sidebar_counts_' . (int) ($photo['user_id'] ?? 0));
+                            } catch (\Throwable $e) {
+                            }
+                        }
+                        CLI::write("Photo #{$photoId}: Processed stateless MinIO media (hash/metadata/thumbnail/dimensions).", 'green');
+                    }
+                    continue;
+                }
+
                 CLI::write("Photo #{$photoId}: Local file not found at {$fullPath}", 'yellow');
                 continue;
             }

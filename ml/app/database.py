@@ -89,6 +89,8 @@ class PhotoTag(Base):
     id = Column(Integer, primary_key=True)
     photo_id = Column(Integer, nullable=False, index=True)
     tag = Column(String(100), nullable=False, index=True)
+    category = Column(String(32), nullable=False, default="objects", server_default="objects", index=True)
+    source = Column(String(32), nullable=False, default="yolov8n", server_default="yolov8n", index=True)
     confidence = Column(Float, nullable=False)
     created_at = Column(DateTime, server_default=func.now())
 

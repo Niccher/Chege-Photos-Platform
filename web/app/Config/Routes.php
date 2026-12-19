@@ -18,6 +18,7 @@ $routes->get('api/v1/health', function() {
 });
 $routes->post('api/v1/login', 'Api\Auth::login');
 $routes->post('api/v1/auth-with-token', 'Api\Auth::authWithToken');
+$routes->post('api/v1/logout', 'Api\Auth::logout', ['filter' => 'tokens']);
 
 // Public pages (no auth required)
 $routes->get('/', 'Home::index');
@@ -56,6 +57,12 @@ $routes->group('api/v1', ['namespace' => 'App\Controllers\Api'], function ($rout
     $routes->put('albums/(:num)', 'ApiController::updateAlbum/$1', ['filter' => 'tokens:photos:write']);
     $routes->delete('albums/(:num)', 'ApiController::deleteAlbum/$1', ['filter' => 'tokens:photos:write']);
     $routes->post('upload', '\App\Controllers\Photos::upload', ['filter' => 'tokens:photos:write']);
+    $routes->post('uploads/init', '\App\Controllers\ChunkedUpload::init', ['filter' => 'tokens:photos:write']);
+    $routes->put('uploads/(:segment)/part/(:num)', '\App\Controllers\ChunkedUpload::uploadPart/$1/$2', ['filter' => 'tokens:photos:write']);
+    $routes->post('uploads/(:segment)/part/(:num)', '\App\Controllers\ChunkedUpload::uploadPart/$1/$2', ['filter' => 'tokens:photos:write']);
+    $routes->get('uploads/(:segment)/status', '\App\Controllers\ChunkedUpload::status/$1', ['filter' => 'tokens:photos:read']);
+    $routes->post('uploads/(:segment)/complete', '\App\Controllers\ChunkedUpload::complete/$1', ['filter' => 'tokens:photos:write']);
+    $routes->delete('uploads/(:segment)', '\App\Controllers\ChunkedUpload::abort/$1', ['filter' => 'tokens:photos:write']);
     $routes->post('photos/check-hashes', 'ApiController::checkHashes', ['filter' => 'tokens:photos:read']);
     $routes->post('photos/exists-by-hash', 'ApiController::checkHashes', ['filter' => 'tokens:photos:read']);
     $routes->get('memories', 'ApiController::memories', ['filter' => 'tokens:photos:read']);
@@ -110,6 +117,7 @@ $routes->group('', ['filter' => 'chain'], function ($routes) {
     $routes->get('vault/media/(:num)', 'Vault::media/$1');
 
     $routes->get('photos', 'Photos::index');
+    $routes->get('photos/live-delta', 'Photos::liveDelta');
     $routes->get('backfill-exif', 'Photos::backfillExif');
     $routes->get('faces',          'Faces::index');
     $routes->get('faces/scan-status', 'Faces::apiScanStatus');
@@ -132,6 +140,12 @@ $routes->group('', ['filter' => 'chain'], function ($routes) {
     $routes->post('photos/tags/add', 'Photos::addTag');
     $routes->post('photos/tags/remove', 'Photos::removeTag');
     $routes->post('upload', 'Photos::upload');
+    $routes->post('uploads/init', 'ChunkedUpload::init');
+    $routes->put('uploads/(:segment)/part/(:num)', 'ChunkedUpload::uploadPart/$1/$2');
+    $routes->post('uploads/(:segment)/part/(:num)', 'ChunkedUpload::uploadPart/$1/$2');
+    $routes->get('uploads/(:segment)/status', 'ChunkedUpload::status/$1');
+    $routes->post('uploads/(:segment)/complete', 'ChunkedUpload::complete/$1');
+    $routes->delete('uploads/(:segment)', 'ChunkedUpload::abort/$1');
     $routes->get('explore', 'Photos::explore');
     $routes->get('map',     'Photos::map');
     $routes->get('sharing', 'Photos::sharing');
@@ -200,6 +214,7 @@ $routes->group('', ['filter' => 'chain'], function ($routes) {
     $routes->post('settings/tokens/generate', 'Tokens::generate');
     $routes->post('settings/tokens/revoke', 'Tokens::revoke');
     $routes->post('settings/tokens/revoke-device', 'Tokens::revokeDevice');
+    $routes->get('settings/tokens/activity/(:num)', 'Tokens::activity/$1');
     $routes->get('settings/tokens/qr/(:any)', 'Tokens::qr/$1');
     $routes->get('settings/ml-status', 'Settings::mlStatus');
 });
@@ -243,6 +258,7 @@ $routes->group('admin', ['filter' => 'group:superadmin'], function ($routes) {
     $routes->post('ml/reap-stale',      'Admin::reapStaleScans');
     $routes->post('ml/retry-failed',    'Admin::retryFailedScans');
     $routes->post('ml/scan-nsfw',       'Admin::triggerNsfwScan');
+    $routes->post('ml/backfill-scene-tags', 'Admin::backfillSceneTags');
 
     // Storage Configs
     $routes->get('storage', 'Admin::storage');

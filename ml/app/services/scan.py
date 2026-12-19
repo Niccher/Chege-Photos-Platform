@@ -174,15 +174,16 @@ def process_single_photo(photo_id: int, db: Session) -> dict:
             "detection_score": float(face.det_score),
         })
 
-    # ── Semantic Search (CLIP) ──
+    # ── Semantic Search (SigLIP) + Zero-Shot Scene/Geography Tagging ──
+    siglip_emb = None
     try:
         from app.ml import semantic_search
-        clip_emb = semantic_search.encode_image(str(photo_path))
+        siglip_emb = semantic_search.encode_image(str(photo_path))
         qdrant.upsert(
             collection_name=settings.qdrant_photo_collection,
             points=[PointStruct(
                 id=str(uuid.uuid4()),
-                vector=clip_emb,
+                vector=siglip_emb,
                 payload={
                     "photo_id": photo_id,
                     "user_id": user_id,
@@ -194,12 +195,12 @@ def process_single_photo(photo_id: int, db: Session) -> dict:
         try:
             ensure_all_models_ready()
             from app.ml import semantic_search
-            clip_emb = semantic_search.encode_image(str(photo_path))
+            siglip_emb = semantic_search.encode_image(str(photo_path))
             qdrant.upsert(
                 collection_name=settings.qdrant_photo_collection,
                 points=[PointStruct(
                     id=str(uuid.uuid4()),
-                    vector=clip_emb,
+                    vector=siglip_emb,
                     payload={
                         "photo_id": photo_id,
                         "user_id": user_id,
@@ -210,18 +211,45 @@ def process_single_photo(photo_id: int, db: Session) -> dict:
         except Exception as retry_exc:
             log.error("CLIP embedding retry failed for photo %d: %s", photo_id, retry_exc)
 
+    if siglip_emb is not None:
+        try:
+            from app.ml import scene_tagging
+            from app.database import PhotoTag
+            scene_tags = scene_tagging.classify_embedding(siglip_emb)
+            db.query(PhotoTag).filter(
+                PhotoTag.photo_id == photo_id,
+                PhotoTag.source == "siglip",
+            ).delete(synchronize_session=False)
+            for st in scene_tags:
+                db.add(
+                    PhotoTag(
+                        photo_id=photo_id,
+                        tag=str(st["tag"]),
+                        category=str(st["category"]),
+                        source="siglip",
+                        confidence=float(st["confidence"]),
+                    )
+                )
+        except Exception as scene_exc:
+            log.warning("SigLIP scene tagging failed for photo %d: %s", photo_id, scene_exc)
+
     # ── Object Detection (YOLOv8) ──
     try:
         from app.ml import object_detection
         from app.database import PhotoTag
         tags = object_detection.detect_objects(str(photo_path))
-        # Clear old tags first
-        db.query(PhotoTag).filter(PhotoTag.photo_id == photo_id).delete()
+        # Clear only old YOLO tags so manual and SigLIP tags are preserved
+        db.query(PhotoTag).filter(
+            PhotoTag.photo_id == photo_id,
+            PhotoTag.source == "yolov8n",
+        ).delete(synchronize_session=False)
         for t in tags:
             pt = PhotoTag(
                 photo_id=photo_id,
                 tag=t["tag"],
-                confidence=t["confidence"]
+                category=t.get("category", "objects"),
+                source="yolov8n",
+                confidence=t["confidence"],
             )
             db.add(pt)
     except Exception as exc:
@@ -231,12 +259,17 @@ def process_single_photo(photo_id: int, db: Session) -> dict:
             from app.ml import object_detection
             from app.database import PhotoTag
             tags = object_detection.detect_objects(str(photo_path))
-            db.query(PhotoTag).filter(PhotoTag.photo_id == photo_id).delete()
+            db.query(PhotoTag).filter(
+                PhotoTag.photo_id == photo_id,
+                PhotoTag.source == "yolov8n",
+            ).delete(synchronize_session=False)
             for t in tags:
                 pt = PhotoTag(
                     photo_id=photo_id,
                     tag=t["tag"],
-                    confidence=t["confidence"]
+                    category=t.get("category", "objects"),
+                    source="yolov8n",
+                    confidence=t["confidence"],
                 )
                 db.add(pt)
             log.info("Object detection succeeded on retry for photo %d", photo_id)
