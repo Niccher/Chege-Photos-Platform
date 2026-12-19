@@ -76,6 +76,34 @@ class Photos extends BaseController
         }
 
         $q = $this->request->getGet('q');
+        $activeTag = trim((string) ($this->request->getGet('tag') ?? ''));
+        $activeCategory = trim((string) ($this->request->getGet('category') ?? ''));
+
+        if ($activeTag !== '') {
+            $db = \Config\Database::connect();
+            $hasCategoryCol = $db->fieldExists('category', 'tbl_photo_tags');
+            $tagBuilder = $db->table('tbl_photo_tags pt')
+                ->select('DISTINCT pt.photo_id', false)
+                ->join('tbl_photos p', 'p.id = pt.photo_id')
+                ->where('p.user_id', $userId)
+                ->where('p.is_archived', false)
+                ->where('p.is_vault', 0)
+                ->where('p.deleted_at IS NULL', null, false)
+                ->where('pt.tag', $activeTag);
+
+            if ($hasCategoryCol && $activeCategory !== '') {
+                $tagBuilder->where('pt.category', $activeCategory);
+            }
+
+            $tagMatches = $tagBuilder->get()->getResultArray();
+            $tagPhotoIds = array_values(array_unique(array_map('intval', array_column($tagMatches, 'photo_id'))));
+            if (! empty($tagPhotoIds)) {
+                $query->whereIn('id', $tagPhotoIds);
+            } else {
+                $query->where('id', -1);
+            }
+        }
+
         $query = $this->applySearchQuery($query, $q);
 
         $currentPage = (int) ($this->request->getGet('page') ?? 1);
@@ -88,13 +116,16 @@ class Photos extends BaseController
         }
 
         $data = [
-            'photos'         => $paginatedPhotos,
-            'pager'          => $pager,
-            'storageUsed'    => self::calculateStorageMetrics($totalBytes)['storageUsed'],
-            'storagePercent' => self::calculateStorageMetrics($totalBytes)['storagePercent'],
-            'counts'         => $counts,
-            'searchQuery'    => $q,
-            'currentSort'    => $sort
+            'photos'          => $paginatedPhotos,
+            'pager'           => $pager,
+            'storageUsed'     => self::calculateStorageMetrics($totalBytes)['storageUsed'],
+            'storagePercent'  => self::calculateStorageMetrics($totalBytes)['storagePercent'],
+            'counts'          => $counts,
+            'searchQuery'     => $q,
+            'activeTag'       => $activeTag,
+            'activeCategory'  => $activeCategory,
+            'tagCategoryMeta' => \App\Models\PhotoTagModel::getCategoryMeta(),
+            'currentSort'     => $sort,
         ];
         
         if ($this->request->isAJAX()) {
@@ -237,23 +268,50 @@ class Photos extends BaseController
         usort($placeClusters, fn($a, $b) => $b['count'] <=> $a['count']);
         $placeClusters = array_slice($placeClusters, 0, 6);
 
-        // 4. Hub 3: Things & Scenes (Aggregated AI tags from YOLO and objects)
-        $tagRows = $db->table('tbl_photo_tags pt')
-            ->select('pt.tag, COUNT(DISTINCT pt.photo_id) as photo_count, MIN(pt.photo_id) as sample_photo_id')
+        // 4. Hub 3: Things, Scenes & Geography (Grouped AI tags from SigLIP + YOLOv8n + manual)
+        $tagCategoryMeta = \App\Models\PhotoTagModel::getCategoryMeta();
+        $hasCategoryCol = $db->fieldExists('category', 'tbl_photo_tags');
+        $hasSourceCol   = $db->fieldExists('source', 'tbl_photo_tags');
+
+        $tagQuery = $db->table('tbl_photo_tags pt')
             ->join('tbl_photos p', 'p.id = pt.photo_id')
             ->where('p.user_id', $userId)
             ->where('p.is_archived', false)
-            ->where('pt.confidence >=', 0.4)
-            ->groupBy('pt.tag')
+            ->where('p.is_vault', 0)
+            ->where('p.deleted_at IS NULL', null, false);
+
+        if ($hasCategoryCol && $hasSourceCol) {
+            $tagQuery
+                ->select('pt.tag, pt.category, COUNT(DISTINCT pt.photo_id) as photo_count, MAX(pt.photo_id) as sample_photo_id')
+                ->groupStart()
+                    ->where('pt.source', 'manual')
+                    ->orGroupStart()
+                        ->where('pt.source', 'siglip')
+                        ->where('pt.confidence >=', 0.10)
+                    ->groupEnd()
+                    ->orGroupStart()
+                        ->where('pt.source', 'yolov8n')
+                        ->where('pt.confidence >=', 0.40)
+                    ->groupEnd()
+                ->groupEnd()
+                ->groupBy('pt.tag, pt.category');
+        } else {
+            $tagQuery
+                ->select("pt.tag, 'objects' as category, COUNT(DISTINCT pt.photo_id) as photo_count, MAX(pt.photo_id) as sample_photo_id", false)
+                ->where('pt.confidence >=', 0.40)
+                ->groupBy('pt.tag');
+        }
+
+        $tagRows = $tagQuery
             ->having('photo_count >=', 1)
             ->orderBy('photo_count', 'DESC')
-            ->limit(12)
+            ->limit(120)
             ->get()
             ->getResultArray();
 
-        $samplePhotoIds = array_filter(array_column($tagRows, 'sample_photo_id'));
+        $samplePhotoIds = array_values(array_unique(array_filter(array_column($tagRows, 'sample_photo_id'))));
         $samplePhotos   = [];
-        if (!empty($samplePhotoIds)) {
+        if (! empty($samplePhotoIds)) {
             $photoRows = $photoModel->select('id, path, thumbnail_path')
                 ->whereIn('id', $samplePhotoIds)
                 ->findAll();
@@ -262,19 +320,40 @@ class Photos extends BaseController
             }
         }
 
+        $groupedTags = [];
+        foreach (array_keys($tagCategoryMeta) as $catKey) {
+            $groupedTags[$catKey] = [];
+        }
+
         $thingsCategories = [];
+        $seenAllTags = [];
         foreach ($tagRows as $tr) {
+            $category = (string) ($tr['category'] ?? 'objects');
+            if (! isset($groupedTags[$category])) {
+                $category = 'objects';
+            }
             $sample   = $samplePhotos[$tr['sample_photo_id']] ?? null;
             $coverUrl = null;
             if ($sample) {
-                $coverUrl = !empty($sample['thumbnail_path']) ? base_url($sample['thumbnail_path']) : base_url($sample['path']);
+                $coverUrl = ! empty($sample['thumbnail_path']) ? base_url($sample['thumbnail_path']) : base_url($sample['path']);
             }
-            $thingsCategories[] = [
+            $entry = [
                 'tag'       => $tr['tag'],
-                'name'      => ucfirst(str_replace('_', ' ', $tr['tag'])),
+                'category'  => $category,
+                'name'      => ucwords(str_replace('_', ' ', (string) $tr['tag'])),
                 'count'     => (int) $tr['photo_count'],
                 'cover_url' => $coverUrl,
             ];
+
+            if (count($groupedTags[$category]) < 24) {
+                $groupedTags[$category][] = $entry;
+            }
+
+            $tagKey = strtolower((string) $tr['tag']);
+            if (! isset($seenAllTags[$tagKey]) && count($thingsCategories) < 24) {
+                $seenAllTags[$tagKey] = true;
+                $thingsCategories[] = $entry;
+            }
         }
 
         // 5. Hub 4: Media Types
@@ -363,6 +442,8 @@ class Photos extends BaseController
             'placeClusters'    => $placeClusters,
             'topPersons'       => $topPersons,
             'thingsCategories' => $thingsCategories,
+            'groupedTags'      => $groupedTags,
+            'tagCategoryMeta'  => $tagCategoryMeta,
             'emotionCategories'=> $emotionCategories,
             'mediaTypes'       => $mediaTypes,
             'totalPhotos'      => $totalPhotos,
@@ -512,6 +593,11 @@ class Photos extends BaseController
         $userId = auth()->id();
         if (! $userId) {
             return $this->response->setJSON(['status' => 'error', 'message' => 'Unauthorized'])->setStatusCode(401);
+        }
+
+        // Release Redis/file session lock immediately so parallel uploads and browsing are never blocked
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
         }
 
         // For large media (> 100MB), defer SHA-256 calculation to background to avoid upload freezes/timeouts
@@ -664,6 +750,8 @@ class Photos extends BaseController
         $photoId = $photoModel->insert($data);
         $this->clearSidebarCountsCache();
         $this->checkAndDispatchStorageWarning((int) $userId);
+        helper('audit');
+        log_token_activity('UPLOADED', 'Uploaded ' . ($newName ?: 'media') . ' (' . $this->formatBytes((int) $size) . ')', (int) $userId);
 
         if ($isLargeMedia) {
             $this->dispatchBackgroundMediaProcessing((int) $photoId);
@@ -1182,6 +1270,93 @@ class Photos extends BaseController
             $lifespanDays = (int) $old->diff($new)->days;
         }
 
+        // 15. AI Content Insights (Category Breakdown, Top Tags & Scan Coverage)
+        $tagCategoryMeta = \App\Models\PhotoTagModel::getCategoryMeta();
+        $aiCategoryStats = [];
+        $topAiTags       = [];
+        $aiScanCoverage  = [
+            'images_total' => $imageCount,
+            'tags'         => 0,
+            'semantic'     => 0,
+            'faces'        => 0,
+            'captions'     => 0,
+        ];
+
+        try {
+            $hasCategoryCol = $db->fieldExists('category', 'tbl_photo_tags');
+            $hasSourceCol   = $db->fieldExists('source', 'tbl_photo_tags');
+
+            if ($hasCategoryCol) {
+                $catRows = $db->table('tbl_photo_tags pt')
+                    ->select('pt.category, COUNT(DISTINCT pt.photo_id) as photo_count, COUNT(DISTINCT pt.tag) as unique_tags')
+                    ->join('tbl_photos p', 'p.id = pt.photo_id')
+                    ->where('p.user_id', $userId)
+                    ->where('p.is_vault', 0)
+                    ->where('p.deleted_at IS NULL', null, false)
+                    ->groupBy('pt.category')
+                    ->orderBy('photo_count', 'DESC')
+                    ->get()
+                    ->getResultArray();
+
+                foreach ($catRows as $cr) {
+                    $catKey = (string) ($cr['category'] ?? 'objects');
+                    $meta   = $tagCategoryMeta[$catKey] ?? $tagCategoryMeta['objects'];
+                    $aiCategoryStats[] = [
+                        'category'    => $catKey,
+                        'label'       => $meta['label'],
+                        'short_label' => $meta['short_label'],
+                        'color'       => $meta['color'],
+                        'icon'        => $meta['icon'],
+                        'photo_count' => (int) $cr['photo_count'],
+                        'unique_tags' => (int) $cr['unique_tags'],
+                    ];
+                }
+            }
+
+            $topTagBuilder = $db->table('tbl_photo_tags pt')
+                ->join('tbl_photos p', 'p.id = pt.photo_id')
+                ->where('p.user_id', $userId)
+                ->where('p.is_vault', 0)
+                ->where('p.deleted_at IS NULL', null, false);
+
+            if ($hasCategoryCol && $hasSourceCol) {
+                $topTagBuilder
+                    ->select('pt.tag, pt.category, COUNT(DISTINCT pt.photo_id) as photo_count')
+                    ->groupBy('pt.tag, pt.category');
+            } else {
+                $topTagBuilder
+                    ->select("pt.tag, 'objects' as category, COUNT(DISTINCT pt.photo_id) as photo_count", false)
+                    ->groupBy('pt.tag');
+            }
+
+            $topTagRows = $topTagBuilder
+                ->orderBy('photo_count', 'DESC')
+                ->limit(10)
+                ->get()
+                ->getResultArray();
+
+            foreach ($topTagRows as $tr) {
+                $catKey = (string) ($tr['category'] ?? 'objects');
+                $meta   = $tagCategoryMeta[$catKey] ?? $tagCategoryMeta['objects'];
+                $topAiTags[] = [
+                    'tag'      => (string) $tr['tag'],
+                    'name'     => ucwords(str_replace('_', ' ', (string) $tr['tag'])),
+                    'category' => $catKey,
+                    'color'    => $meta['color'],
+                    'count'    => (int) $tr['photo_count'],
+                ];
+            }
+
+            $aiScanCoverage['tags']     = $photoModel->where('user_id', $userId)->where('mime_type NOT LIKE', 'video/%')->where('scanned_tag', 1)->countAllResults();
+            $aiScanCoverage['semantic'] = $photoModel->where('user_id', $userId)->where('mime_type NOT LIKE', 'video/%')->where('scanned_clip', 1)->countAllResults();
+            $aiScanCoverage['faces']    = $photoModel->where('user_id', $userId)->where('mime_type NOT LIKE', 'video/%')->where('scanned_face', 1)->countAllResults();
+            if ($db->fieldExists('scanned_caption', 'tbl_photos')) {
+                $aiScanCoverage['captions'] = $photoModel->where('user_id', $userId)->where('mime_type NOT LIKE', 'video/%')->where('scanned_caption', 1)->countAllResults();
+            }
+        } catch (\Throwable $t) {
+            log_message('warning', 'Analytics AI insights query skipped: ' . $t->getMessage());
+        }
+
         $data = [
             'totalBytes'      => $totalBytes,
             'totalCount'      => $totalCount,
@@ -1206,6 +1381,9 @@ class Photos extends BaseController
             'gpsCount'        => $gpsCount,
             'yearlyQuery'     => $yearlyQuery,
             'lifespanDays'    => $lifespanDays,
+            'aiCategoryStats' => $aiCategoryStats,
+            'topAiTags'       => $topAiTags,
+            'aiScanCoverage'  => $aiScanCoverage,
             'sharingStats'    => [
                 'public'   => $publicShares,
                 'internal' => $internalShares
@@ -1708,6 +1886,8 @@ class Photos extends BaseController
 
         $photoModel->update($id, ['is_favorite' => $newVal]);
         $this->clearSidebarCountsCache();
+        helper('audit');
+        log_token_activity($newVal ? 'FAVORITED' : 'UNFAVORITED', ($newVal ? 'Favorited ' : 'Unfavorited ') . ($photo['filename'] ?? "photo #{$id}"));
 
         return $this->response->setJSON(['status' => 'success', 'is_favorite' => $newVal]);
     }
@@ -1728,6 +1908,8 @@ class Photos extends BaseController
 
         $photoModel->update($id, ['is_archived' => $newStatus]);
         $this->clearSidebarCountsCache();
+        helper('audit');
+        log_token_activity($newStatus ? 'ARCHIVED' : 'UNARCHIVED', ($newStatus ? 'Archived ' : 'Unarchived ') . ($photo['filename'] ?? "photo #{$id}"));
         return $this->response->setJSON(['status' => 'success', 'is_archived' => $newStatus]);
     }
 
@@ -1745,6 +1927,8 @@ class Photos extends BaseController
             $this->deleteMlDataForPhotos([(int) $id]);
             $photoModel->delete($id, true);
             $this->clearSidebarCountsCache();
+            helper('audit');
+            log_token_activity('DELETED', 'Permanently deleted ' . ($deletedPhoto['filename'] ?? "photo #{$id}"));
             return $this->response->setJSON(['status' => 'success', 'message' => 'Permanently deleted']);
         }
 
@@ -1757,6 +1941,8 @@ class Photos extends BaseController
         // Otherwise, soft delete
         $photoModel->delete($id);
         $this->clearSidebarCountsCache();
+        helper('audit');
+        log_token_activity('DELETED', 'Moved to trash: ' . ($activePhoto['filename'] ?? "photo #{$id}"));
         return $this->response->setJSON(['status' => 'success', 'message' => 'Moved to trash']);
     }
 
@@ -1766,6 +1952,8 @@ class Photos extends BaseController
         $photoModel = new \App\Models\PhotoModel();
         $photoModel->builder()->where('id', $id)->where('user_id', $userId)->update(['deleted_at' => null]);
         $this->clearSidebarCountsCache();
+        helper('audit');
+        log_token_activity('RESTORED', "Restored photo #{$id} from trash");
         return $this->response->setJSON(['status' => 'success']);
     }
 
@@ -1817,6 +2005,7 @@ class Photos extends BaseController
         $this->clearSidebarCountsCache();
         helper('audit');
         log_security_action('USER_EMPTIED_TRASH', 'SUCCESS', ['user_id' => $userId, 'purged_count' => $purged]);
+        log_token_activity('EMPTIED_TRASH', "Emptied trash ({$purged} items permanently deleted)", (int) $userId);
 
         return $this->response->setJSON([
             'status'  => 'success',
@@ -2138,9 +2327,14 @@ class Photos extends BaseController
 
     private function triggerFaceScan(int $photoId, bool $isVideo = false): void
     {
+        helper('ml');
+        $webappUrl = rtrim(base_url(), '/');
+        if (function_exists('enqueue_ml_photo_scan') && enqueue_ml_photo_scan($photoId, $isVideo, $webappUrl)) {
+            return;
+        }
+
         try {
             $mlUrl     = $this->getMlUrl();
-            $webappUrl = rtrim(base_url(), '/');
             $client = service('curlrequest', [
                 'connect_timeout' => 10,
                 'timeout'        => 60,
@@ -2168,8 +2362,14 @@ class Photos extends BaseController
 
     private function triggerFaceScanAsync(int $photoId, bool $isVideo = false): void
     {
-        $mlUrl     = $this->getMlUrl();
+        helper('ml');
         $webappUrl = rtrim(base_url(), '/');
+        if (function_exists('enqueue_ml_photo_scan') && enqueue_ml_photo_scan($photoId, $isVideo, $webappUrl)) {
+            return;
+        }
+
+        // Fallback to HTTP only if Redis broker is unavailable
+        $mlUrl = $this->getMlUrl();
         $ch = curl_init();
         curl_setopt_array($ch, [
             CURLOPT_URL => $mlUrl . '/api/v1/faces/encode',
@@ -2189,8 +2389,8 @@ class Photos extends BaseController
                 'webapp_url'   => $webappUrl,
             ]),
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT_MS => 100,
-            CURLOPT_CONNECTTIMEOUT_MS => 100,
+            CURLOPT_TIMEOUT_MS => 1500,
+            CURLOPT_CONNECTTIMEOUT_MS => 500,
             CURLOPT_NOSIGNAL => 1,
         ]);
         curl_exec($ch);
@@ -2224,15 +2424,25 @@ class Photos extends BaseController
             ]);
         }
 
-        $tagModel->insert([
+        $tagData = [
             'photo_id'   => $photoId,
             'tag'        => $tag,
             'confidence' => 1.0,
-        ]);
+        ];
+        $db = \Config\Database::connect();
+        if ($db->fieldExists('category', 'tbl_photo_tags')) {
+            $tagData['category'] = \App\Models\PhotoTagModel::CATEGORY_MANUAL;
+        }
+        if ($db->fieldExists('source', 'tbl_photo_tags')) {
+            $tagData['source'] = 'manual';
+        }
+        $tagModel->insert($tagData);
 
         return $this->response->setJSON([
-            'status' => 'success',
-            'tag'    => $tag,
+            'status'   => 'success',
+            'tag'      => $tag,
+            'category' => \App\Models\PhotoTagModel::CATEGORY_MANUAL,
+            'source'   => 'manual',
         ]);
     }
 
@@ -2269,15 +2479,19 @@ class Photos extends BaseController
             return $query;
         }
 
+        $userId = auth()->id() ?: 0;
         $db = \Config\Database::connect();
-        $matchedPhotoIds = $db->table('photo_tags')
-                              ->select('photo_id')
-                              ->like('tag', $q)
+        $matchedPhotoIds = $db->table('tbl_photo_tags pt')
+                              ->select('DISTINCT pt.photo_id', false)
+                              ->join('tbl_photos p', 'p.id = pt.photo_id')
+                              ->where('p.user_id', $userId)
+                              ->where('p.is_vault', 0)
+                              ->where('p.deleted_at IS NULL', null, false)
+                              ->like('pt.tag', $q)
                               ->get()
                               ->getResultArray();
         $photoIds = array_column($matchedPhotoIds, 'photo_id');
 
-        $userId = auth()->id() ?: 0;
         $qLower = strtolower(trim($q));
 
         // Emotion synonyms mapping
@@ -2719,6 +2933,152 @@ class Photos extends BaseController
             'message'         => "Successfully discarded {$discardedCount} face(s). Future face scans will ignore this photo.",
             'discarded_count' => $discardedCount,
         ]);
+    }
+
+    /**
+     * Lightweight delta-polling endpoint for gradual Web UI updates (sidebar counters,
+     * storage meter, newly uploaded photos, in-place thumbnail/EXIF hydration, and removals).
+     */
+    public function liveDelta()
+    {
+        $userId = auth()->id();
+        if (! $userId) {
+            return $this->response->setJSON(['status' => 'error', 'message' => 'Unauthorized'])->setStatusCode(401);
+        }
+
+        // Release PHP session lock immediately so polling never blocks concurrent uploads/actions
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+
+        $sinceId      = max(0, (int) ($this->request->getGet('since_id') ?? 0));
+        $sinceUpdated = trim((string) ($this->request->getGet('since_updated') ?? ''));
+        $sort         = trim((string) ($this->request->getGet('sort') ?? 'date_desc'));
+        $includeItems = (string) ($this->request->getGet('include_items') ?? '0') === '1';
+
+        $counts = $this->getSidebarCounts();
+        unset($counts['sidebar_albums']);
+
+        $db = \Config\Database::connect();
+        $totalBytesRow = $db->table('tbl_photos')
+            ->selectSum('size', 'total_size')
+            ->where('user_id', $userId)
+            ->where('deleted_at IS NULL', null, false)
+            ->get()
+            ->getRowArray();
+        $totalBytes = (int) ($totalBytesRow['total_size'] ?? 0);
+        $storage    = self::calculateStorageMetrics($totalBytes);
+
+        $maxRow = $db->table('tbl_photos')
+            ->selectMax('id', 'max_id')
+            ->where('user_id', $userId)
+            ->where('is_archived', 0)
+            ->where('is_vault', 0)
+            ->where('deleted_at IS NULL', null, false)
+            ->get()
+            ->getRowArray();
+        $maxId = (int) ($maxRow['max_id'] ?? 0);
+
+        $newPhotos     = [];
+        $updatedPhotos = [];
+        $removedIds    = [];
+
+        if ($includeItems) {
+            $photoModel = new PhotoModel();
+
+            if ($sinceId >= 0 && $maxId > $sinceId) {
+                $rows = $photoModel
+                    ->where('user_id', $userId)
+                    ->where('is_archived', 0)
+                    ->where('is_vault', 0)
+                    ->where('id >', $sinceId)
+                    ->orderBy('id', 'DESC')
+                    ->findAll(25);
+                foreach ($rows as $row) {
+                    $newPhotos[] = $this->formatLivePhotoCard($row, $sort);
+                }
+            }
+
+            if ($sinceUpdated !== '' && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $sinceUpdated)) {
+                if ($sinceId > 0) {
+                    $uRows = $photoModel
+                        ->where('user_id', $userId)
+                        ->where('is_archived', 0)
+                        ->where('is_vault', 0)
+                        ->where('id <=', $sinceId)
+                        ->where('updated_at >', $sinceUpdated)
+                        ->orderBy('updated_at', 'DESC')
+                        ->findAll(25);
+                    foreach ($uRows as $row) {
+                        $updatedPhotos[] = $this->formatLivePhotoCard($row, $sort);
+                    }
+                }
+
+                $delRows = $db->table('tbl_photos')
+                    ->select('id')
+                    ->where('user_id', $userId)
+                    ->groupStart()
+                        ->where('deleted_at >', $sinceUpdated)
+                        ->orGroupStart()
+                            ->where('is_archived', 1)
+                            ->where('updated_at >', $sinceUpdated)
+                        ->groupEnd()
+                        ->orGroupStart()
+                            ->where('is_vault', 1)
+                            ->where('updated_at >', $sinceUpdated)
+                        ->groupEnd()
+                    ->groupEnd()
+                    ->limit(50)
+                    ->get()
+                    ->getResultArray();
+                foreach ($delRows as $dr) {
+                    $removedIds[] = (int) $dr['id'];
+                }
+            }
+        }
+
+        return $this->response->setJSON([
+            'status'         => 'success',
+            'server_time'    => date('Y-m-d H:i:s'),
+            'max_id'         => $maxId,
+            'counts'         => $counts,
+            'storage'        => $storage,
+            'new_photos'     => $newPhotos,
+            'updated_photos' => $updatedPhotos,
+            'removed_ids'    => $removedIds,
+        ]);
+    }
+
+    /**
+     * Shapes a photo row into the exact payload needed by the Web UI incremental DOM patcher.
+     *
+     * @param array<string, mixed> $photo
+     * @return array<string, mixed>
+     */
+    private function formatLivePhotoCard(array $photo, string $sort): array
+    {
+        $mime     = (string) ($photo['mime_type'] ?? 'image/jpeg');
+        $isVideo  = str_starts_with($mime, 'video/');
+        $hasGps   = ! empty($photo['latitude']) && ! empty($photo['longitude'])
+            && (abs((float) $photo['latitude']) > 0.0001 || abs((float) $photo['longitude']) > 0.0001);
+        $thumbRel = ! empty($photo['thumbnail_path']) ? $photo['thumbnail_path'] : ($photo['path'] ?? '');
+        $exifJson = ! empty($photo['exif_data']) ? (string) $photo['exif_data'] : '';
+        $takenTs  = ! empty($photo['taken_at']) ? strtotime((string) $photo['taken_at']) : time();
+
+        return [
+            'id'           => (int) $photo['id'],
+            'filename'     => (string) ($photo['filename'] ?? ''),
+            'full_url'     => base_url((string) ($photo['path'] ?? '')),
+            'thumb_url'    => base_url((string) $thumbRel),
+            'size_mb'      => round(((int) ($photo['size'] ?? 0)) / 1024 / 1024, 2) . ' MB',
+            'dimensions'   => ! empty($photo['width']) ? ($photo['width'] . ' x ' . $photo['height']) : ($isVideo ? 'Video' : 'Processing'),
+            'date_label'   => date('M d, Y H:i', $takenTs ?: time()),
+            'is_favorite'  => ! empty($photo['is_favorite']) ? '1' : '0',
+            'exif_b64'     => $exifJson !== '' ? base64_encode($exifJson) : '',
+            'location'     => $hasGps ? ($photo['latitude'] . ',' . $photo['longitude']) : '',
+            'type'         => $isVideo ? 'video' : 'image',
+            'group_header' => self::getPhotoGroupHeader($photo, $sort),
+        ];
     }
 }
 

@@ -1,41 +1,66 @@
-# Environments
+# Environments & Secrets
 .env
 .env.*
 !.env.example
+*.pem
+*.key
 
-# IDEs
+# IDEs & Editors
 .idea/
 .vscode/
 *.swp
 *.swo
+*~
 
-# Dependencies
+# Dependencies & Virtual Environments
 vendor/
 node_modules/
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
 .venv/
 venv/
 env/
-wheels/
+/wheels/
 *.whl
+*.egg-info/
+.eggs/
 
-# Build & Models
+# Tooling, Coverage & Test Caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Build & Model Weights (Anchored to /models/ so app/models/ Python package is NEVER ignored)
 build/
 dist/
-models/
+/models/
 *.onnx
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.gguf
+*.ckpt
+*.h5
 *.apk
 *.aab
 *.jar
 *.war
 
-# Logs and DB
+# Logs, Temp & DB
 logs/
 *.log
 *.sqlite
 *.sqlite3
+*.db
+*.tmp
+*.bak
 
 # OS
 .DS_Store
 Thumbs.db
+Desktop.ini

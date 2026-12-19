@@ -310,7 +310,8 @@ $(document).ready(function () {
         // ── Always reset every metadata row first ────────────────────────────────
         const exifRowIds = ['#metaCameraRow','#metaShutterRow','#metaApertureRow',
                             '#metaIsoRow','#metaFocalRow','#metaFlashRow',
-                            '#metaWbRow','#metaMeteringRow','#metaAltitudeRow'];
+                            '#metaWbRow','#metaMeteringRow','#metaAltitudeRow',
+                            '#metaColorRow','#metaTimezoneRow','#metaGpsMetaRow','#metaHintsRow'];
         exifRowIds.forEach(id => {
             const el = document.querySelector(id);
             if (el) {
@@ -402,12 +403,63 @@ $(document).ready(function () {
                 setRow('metaMeteringRow', 'metaMetering', mm[photoExif.MeteringMode] ?? ('Mode ' + photoExif.MeteringMode));
             }
 
-            // GPS Altitude
-            const alt = rationalToFloat(photoExif.GPSAltitude);
-            if (alt && alt > 0) {
-                const below = (photoExif.GPSAltitudeRef && photoExif.GPSAltitudeRef.charCodeAt(0) === 1)
-                              ? ' below sea level' : ' m';
-                setRow('metaAltitudeRow', 'metaAltitude', Math.round(alt) + below);
+            // GPS Altitude (supports AltitudeMeters float or GPSAltitude rational + GPSAltitudeRef)
+            let altMeters = null;
+            if (typeof photoExif.AltitudeMeters === 'number' && !isNaN(photoExif.AltitudeMeters)) {
+                altMeters = photoExif.AltitudeMeters;
+            } else {
+                const alt = rationalToFloat(photoExif.GPSAltitude);
+                if (alt !== null && !isNaN(alt)) {
+                    const refStr = String(photoExif.GPSAltitudeRef ?? '');
+                    const isBelow = refStr === '1' || (refStr.length > 0 && refStr.charCodeAt(0) === 1);
+                    altMeters = isBelow ? -Math.abs(alt) : alt;
+                }
+            }
+            if (altMeters !== null) {
+                const absM = Math.round(Math.abs(altMeters));
+                setRow('metaAltitudeRow', 'metaAltitude', altMeters < 0 ? `${absM} m below sea level` : `${absM} m above sea level`);
+            }
+
+            // Color Profile & Ultra HDR GainMap
+            const colorParts = [];
+            if (photoExif.ColorProfile) colorParts.push(photoExif.ColorProfile);
+            if (photoExif.UltraHDR) {
+                colorParts.push(photoExif.GainMapLength
+                    ? `Ultra HDR (${Math.round(photoExif.GainMapLength / 1024)} KB GainMap)`
+                    : 'Ultra HDR (GainMap)');
+            }
+            if (colorParts.length > 0) {
+                setRow('metaColorRow', 'metaColor', colorParts.join(' • '));
+            }
+
+            // Capture Timezone & Sub-Second
+            const tz = photoExif.OffsetTimeOriginal || photoExif.OffsetTime || photoExif.OffsetTimeDigitized;
+            const subsec = photoExif.SubSecTimeOriginal || photoExif.SubSecTime;
+            if (tz || subsec) {
+                const parts = [];
+                if (tz) parts.push(`UTC${tz}`);
+                if (subsec) parts.push(`.${subsec}s`);
+                setRow('metaTimezoneRow', 'metaTimezone', parts.join(' • '));
+            }
+
+            // GPS Fix Method & UTC Timestamp
+            const gpsMetaParts = [];
+            if (photoExif.GPSProcessingMethod) gpsMetaParts.push(photoExif.GPSProcessingMethod);
+            if (photoExif.GPSTimeUTC) gpsMetaParts.push(photoExif.GPSTimeUTC);
+            if (gpsMetaParts.length > 0) {
+                setRow('metaGpsMetaRow', 'metaGpsMeta', gpsMetaParts.join(' • '));
+            }
+
+            // Camera ISP Hints (parsed from MediaTek/OEM UserComment)
+            if (photoExif.CameraHints && typeof photoExif.CameraHints === 'object') {
+                const h = photoExif.CameraHints;
+                const hintParts = [];
+                if (h.bokeh) hintParts.push('Portrait Bokeh');
+                if (h.human_detected) hintParts.push('Human Detected');
+                if (h.illumination != null) hintParts.push(`Light Lvl ${h.illumination}`);
+                if (hintParts.length > 0) {
+                    setRow('metaHintsRow', 'metaHints', hintParts.join(' • '));
+                }
             }
 
             if (anyExif) document.getElementById('metaExifContainer').style.display = 'block';
@@ -1513,26 +1565,218 @@ $(document).ready(function () {
         initTimelineScrubbar();
     });
 
-    // Dropzone Initialization
+    // Dropzone Initialization (with automatic S3 multipart chunking for large files)
     if ($('#photoDropzone').length) {
+        const chunkThreshold = (typeof window.APP_CHUNK_THRESHOLD_BYTES === 'number' && window.APP_CHUNK_THRESHOLD_BYTES > 0)
+            ? window.APP_CHUNK_THRESHOLD_BYTES
+            : (10 * 1024 * 1024);
+        const defaultChunkSize = (typeof window.APP_CHUNK_SIZE_BYTES === 'number' && window.APP_CHUNK_SIZE_BYTES >= 5 * 1024 * 1024)
+            ? window.APP_CHUNK_SIZE_BYTES
+            : (8 * 1024 * 1024);
+        const maxParallel = (typeof window.APP_MAX_CONCURRENT_UPLOADS === 'number' && window.APP_MAX_CONCURRENT_UPLOADS > 0)
+            ? window.APP_MAX_CONCURRENT_UPLOADS
+            : 2;
+
+        function getCsrfHeaders() {
+            const headerName = $('meta[name="csrf-header"]').attr('content') || 'X-CSRF-TOKEN';
+            const tokenVal = $('meta[name="csrf-token"]').attr('content') || '';
+            return tokenVal ? { [headerName]: tokenVal } : {};
+        }
+
+        function uploadChunkWithXhr(url, blob, headers, onProgress) {
+            return new Promise((resolve, reject) => {
+                const xhr = new XMLHttpRequest();
+                xhr.open('PUT', url, true);
+                xhr.timeout = 120000; // 2 minutes per 8 MB chunk
+                Object.keys(headers).forEach((k) => xhr.setRequestHeader(k, headers[k]));
+                xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+                xhr.upload.onprogress = (e) => {
+                    if (e.lengthComputable && typeof onProgress === 'function') {
+                        onProgress(e.loaded);
+                    }
+                };
+                xhr.onload = () => {
+                    if (xhr.status >= 200 && xhr.status < 300) {
+                        try {
+                            resolve(JSON.parse(xhr.responseText || '{}'));
+                        } catch (_) {
+                            resolve({});
+                        }
+                    } else {
+                        let msg = 'Chunk upload failed (HTTP ' + xhr.status + ')';
+                        try {
+                            const parsed = JSON.parse(xhr.responseText || '{}');
+                            if (parsed.message) msg = parsed.message;
+                        } catch (_) {}
+                        const err = new Error(msg);
+                        err.status = xhr.status;
+                        reject(err);
+                    }
+                };
+                xhr.onerror = () => reject(new Error('Network error during chunk upload'));
+                xhr.ontimeout = () => reject(new Error('Timeout during chunk upload'));
+                xhr.send(blob);
+            });
+        }
+
+        async function uploadLargeFileChunked(dz, file) {
+            const csrfHeaders = getCsrfHeaders();
+            let uploadId = null;
+            try {
+                // 1. Init multipart session
+                const initResp = await fetch(BASE_URL + 'uploads/init', {
+                    method: 'POST',
+                    headers: Object.assign({ 'Content-Type': 'application/json' }, csrfHeaders),
+                    body: JSON.stringify({
+                        filename: file.name,
+                        size: file.size,
+                        mime_type: file.type || 'application/octet-stream',
+                        chunk_size: defaultChunkSize
+                    })
+                });
+                const initData = await initResp.json().catch(() => ({}));
+                if (!initResp.ok || initData.status !== 'success') {
+                    throw new Error(initData.message || ('Upload init failed (HTTP ' + initResp.status + ')'));
+                }
+
+                if (initData.is_duplicate) {
+                    dz.emit('uploadprogress', file, 100, file.size);
+                    file.status = Dropzone.SUCCESS;
+                    dz.emit('success', file, initData);
+                    dz.emit('complete', file);
+                    dz.processQueue();
+                    return;
+                }
+
+                uploadId = initData.upload_id;
+                file._chegeUploadId = uploadId;
+                const chunkSize = initData.chunk_size || defaultChunkSize;
+                const totalParts = initData.total_parts || Math.ceil(file.size / chunkSize);
+
+                // 2. Stream parts sequentially per file with 3 retries + exponential backoff
+                let completedBytes = 0;
+                for (let partNumber = 1; partNumber <= totalParts; partNumber++) {
+                    if (file._chegeAborted || file.status === Dropzone.CANCELED) {
+                        throw new Error('Upload canceled by user');
+                    }
+
+                    const start = (partNumber - 1) * chunkSize;
+                    const end = Math.min(start + chunkSize, file.size);
+                    const slice = file.slice(start, end);
+                    const partUrl = BASE_URL + 'uploads/' + encodeURIComponent(uploadId) + '/part/' + partNumber;
+
+                    let partOk = false;
+                    let lastErr = null;
+                    for (let attempt = 1; attempt <= 3; attempt++) {
+                        try {
+                            await uploadChunkWithXhr(partUrl, slice, getCsrfHeaders(), (loaded) => {
+                                const sent = Math.min(file.size, completedBytes + loaded);
+                                const pct = Math.min(99, (sent / file.size) * 100);
+                                dz.emit('uploadprogress', file, pct, sent);
+                            });
+                            partOk = true;
+                            break;
+                        } catch (err) {
+                            lastErr = err;
+                            if (err.status && err.status >= 400 && err.status < 500 && err.status !== 429) {
+                                break; // Do not retry non-rate-limit 4xx
+                            }
+                            if (attempt < 3) {
+                                await new Promise((r) => setTimeout(r, 1000 * Math.pow(2, attempt - 1)));
+                            }
+                        }
+                    }
+
+                    if (!partOk) {
+                        throw lastErr || new Error('Failed uploading part ' + partNumber);
+                    }
+                    completedBytes += (end - start);
+                    dz.emit('uploadprogress', file, Math.min(99, (completedBytes / file.size) * 100), completedBytes);
+                }
+
+                // 3. Complete multipart upload
+                const completeResp = await fetch(BASE_URL + 'uploads/' + encodeURIComponent(uploadId) + '/complete', {
+                    method: 'POST',
+                    headers: Object.assign({ 'Content-Type': 'application/json' }, getCsrfHeaders())
+                });
+                const completeData = await completeResp.json().catch(() => ({}));
+                if (!completeResp.ok || completeData.status !== 'success') {
+                    throw new Error(completeData.message || ('Upload complete failed (HTTP ' + completeResp.status + ')'));
+                }
+
+                file._chegeUploadId = null;
+                dz.emit('uploadprogress', file, 100, file.size);
+                file.status = Dropzone.SUCCESS;
+                dz.emit('success', file, completeData);
+                dz.emit('complete', file);
+                dz.processQueue();
+            } catch (err) {
+                if (uploadId && !file._chegeAborted) {
+                    fetch(BASE_URL + 'uploads/' + encodeURIComponent(uploadId), {
+                        method: 'DELETE',
+                        headers: getCsrfHeaders()
+                    }).catch(() => {});
+                }
+                file.status = Dropzone.ERROR;
+                dz.emit('error', file, err.message || 'Chunked upload failed');
+                dz.emit('complete', file);
+                dz.processQueue();
+            }
+        }
+
         let myDropzone = new Dropzone("#photoDropzone", {
             paramName: "file",
             maxFilesize: (typeof window.APP_MAX_UPLOAD_MB !== 'undefined' ? window.APP_MAX_UPLOAD_MB : 500), // MB
+            parallelUploads: maxParallel,
             acceptedFiles: "image/*,video/*",
-            timeout: 900000, // 15 minutes for large video uploads
+            timeout: 300000,
+            headers: getCsrfHeaders(),
             dictDefaultMessage: "Drop photos or videos here or click to upload",
             init: function () {
-                this.on("queuecomplete", function (file) {
-                    // Reload page when all uploads in the queue are complete
+                this.on("queuecomplete", function () {
                     setTimeout(() => {
-                        location.reload();
-                    }, 1000);
+                        if (typeof window.chegePollLiveDelta === 'function') {
+                            window.chegePollLiveDelta(true);
+                            const modalEl = document.getElementById('uploadModal');
+                            if (modalEl && typeof bootstrap !== 'undefined') {
+                                const inst = bootstrap.Modal.getInstance(modalEl);
+                                if (inst) inst.hide();
+                            }
+                            this.removeAllFiles(true);
+                        } else {
+                            location.reload();
+                        }
+                    }, 600);
+                });
+                this.on("removedfile", function (file) {
+                    if (file._chegeUploadId) {
+                        file._chegeAborted = true;
+                        fetch(BASE_URL + 'uploads/' + encodeURIComponent(file._chegeUploadId), {
+                            method: 'DELETE',
+                            headers: getCsrfHeaders()
+                        }).catch(() => {});
+                    }
                 });
                 this.on("error", function (file, message) {
                     console.error("Upload Error:", message);
                 });
             }
         });
+
+        const defaultUploadFiles = myDropzone.uploadFiles.bind(myDropzone);
+        myDropzone.uploadFiles = function (files) {
+            const smallFiles = [];
+            for (const file of files) {
+                if (file.size > chunkThreshold) {
+                    uploadLargeFileChunked(myDropzone, file);
+                } else {
+                    smallFiles.push(file);
+                }
+            }
+            if (smallFiles.length > 0) {
+                defaultUploadFiles(smallFiles);
+            }
+        };
     }
 
     function setAppTheme(theme) {
@@ -1540,6 +1784,264 @@ $(document).ready(function () {
             window.setAppTheme(theme);
         }
     }
+
+    // --- Gradual Live Delta Updates (Sidebar Counters, Storage Bar & Incremental Gallery Grid) ---
+    (function initLiveDeltaUpdater() {
+        if (typeof BASE_URL === 'undefined') return;
+        // Only run on authenticated app pages that render the sidebar
+        if (!document.querySelector('.sidebar-count--photos')) return;
+
+        const LIVE_POLL_MS = 5000;
+        const knownIds = new Set();
+        let maxPhotoId = 0;
+        document.querySelectorAll('.photo-item[data-id]').forEach(el => {
+            const id = parseInt(el.getAttribute('data-id') || '0', 10);
+            if (id > 0) {
+                knownIds.add(id);
+                if (id > maxPhotoId) maxPhotoId = id;
+            }
+        });
+
+        let lastServerTime = '';
+        let inFlight = false;
+        let pendingNewBannerCount = 0;
+
+        function isMainGalleryPage() {
+            const path = window.location.pathname.replace(/\/+$/, '');
+            const params = new URLSearchParams(window.location.search);
+            const hasFilter = params.has('q') || params.has('tag') || params.has('category');
+            return (path === '' || path === '/photos' || path.endsWith('/photos')) && !hasFilter;
+        }
+
+        function currentSortParam() {
+            const params = new URLSearchParams(window.location.search);
+            return params.get('sort') || localStorage.getItem('gallery_sort') || 'date_desc';
+        }
+
+        function patchSidebarCounter(key, value) {
+            if (value == null) return;
+            const els = document.querySelectorAll('.sidebar-count--' + key);
+            const nextText = String(value);
+            els.forEach(el => {
+                if (el.textContent.trim() !== nextText) {
+                    el.textContent = nextText;
+                    el.classList.remove('chege-count-bump');
+                    void el.offsetWidth;
+                    el.classList.add('chege-count-bump');
+                }
+            });
+        }
+
+        function patchStorageWidget(storage) {
+            if (!storage) return;
+            const pctEl = document.getElementById('sidebarStoragePercent');
+            const barEl = document.getElementById('sidebarStorageBar');
+            const sumEl = document.getElementById('sidebarStorageSummary');
+            const pct = Math.round(Number(storage.storagePercent || 0));
+            if (pctEl) pctEl.textContent = pct + '%';
+            if (barEl) {
+                barEl.style.width = pct + '%';
+                barEl.setAttribute('aria-valuenow', String(pct));
+                barEl.classList.toggle('bg-danger', pct > 90);
+            }
+            if (sumEl && storage.storageUsed && storage.storageQuotaFormatted) {
+                sumEl.textContent = `${storage.storageUsed} of ${storage.storageQuotaFormatted} used`;
+            }
+        }
+
+        function buildLivePhotoCardHtml(photo) {
+            const safeFilename = escapeHtml(photo.filename || '');
+            const safeFullUrl  = escapeHtml(photo.full_url || '');
+            const safeThumbUrl = escapeHtml(photo.thumb_url || '');
+            const isBadgesOn   = localStorage.getItem('gallery_meta_badges') === '1';
+            const badgeClass   = isBadgesOn ? 'd-flex' : 'd-none';
+            const hasGpsIcon   = photo.location ? '<i class="bi bi-geo-alt-fill text-info" title="Geotagged"></i>' : '';
+            const favBadge     = photo.is_favorite === '1'
+                ? '<div class="position-absolute top-0 start-0 p-2" style="z-index: 5;"><i class="bi bi-heart-fill text-danger shadow-sm"></i></div>'
+                : '';
+            const mediaHtml = photo.type === 'video'
+                ? `<video src="${safeFullUrl}" class="w-100 h-100 object-fit-cover" muted loop preload="metadata" onmouseover="this.play()" onmouseout="this.pause()"></video>
+                   <div class="position-absolute bottom-0 end-0 p-1 m-1 bg-dark bg-opacity-75 text-white rounded small" style="pointer-events: none;"><i class="bi bi-play-btn me-1"></i>Video</div>`
+                : `<img src="${safeThumbUrl}" alt="${safeFilename}" loading="lazy">`;
+
+            return `
+                <div class="photo-item photo-item-live-in"
+                     draggable="true"
+                     data-id="${Number(photo.id)}"
+                     data-full="${safeFullUrl}"
+                     data-filename="${safeFilename}"
+                     data-size="${escapeHtml(photo.size_mb || '')}"
+                     data-dimensions="${escapeHtml(photo.dimensions || '')}"
+                     data-date="${escapeHtml(photo.date_label || '')}"
+                     data-favorite="${photo.is_favorite === '1' ? '1' : '0'}"
+                     data-type="${photo.type === 'video' ? 'video' : 'image'}"
+                     data-exif-b64="${escapeHtml(photo.exif_b64 || '')}"
+                     data-location="${escapeHtml(photo.location || '')}">
+                    <div class="selection-overlay d-none position-absolute top-0 start-0 w-100 h-100 flex-row align-items-start justify-content-end p-2" style="z-index: 10; background: rgba(0,0,0,0.1);">
+                        <div class="selection-check d-flex align-items-center justify-content-center bg-white rounded-circle shadow-sm" style="width: 24px; height: 24px; cursor: pointer; border: 2px solid #1a73e8; color: #1a73e8;">
+                            <i class="bi bi-check-lg d-none"></i>
+                        </div>
+                    </div>
+                    ${favBadge}
+                    ${mediaHtml}
+                    <div class="photo-meta-badge position-absolute bottom-0 start-0 end-0 p-1 px-2 ${badgeClass} justify-content-between align-items-center text-white small" style="background: linear-gradient(0deg, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0) 100%); font-size: 0.72rem; z-index: 4; pointer-events: none;">
+                        <span class="text-truncate me-1 font-monospace">${escapeHtml(photo.dimensions || '')} • ${escapeHtml(photo.size_mb || '')}</span>
+                        ${hasGpsIcon}
+                    </div>
+                </div>`;
+        }
+
+        function showNewPhotosPill(addedCount) {
+            pendingNewBannerCount += addedCount;
+            let pill = document.getElementById('chegeNewPhotosPill');
+            if (!pill) {
+                pill = document.createElement('button');
+                pill.id = 'chegeNewPhotosPill';
+                pill.type = 'button';
+                pill.className = 'btn btn-primary btn-sm rounded-pill shadow position-fixed';
+                pill.style.cssText = 'top: 76px; left: 50%; transform: translateX(-50%); z-index: 1045; padding: 6px 16px;';
+                pill.addEventListener('click', () => {
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                    pendingNewBannerCount = 0;
+                    pill.remove();
+                });
+                document.body.appendChild(pill);
+            }
+            pill.innerHTML = `<i class="bi bi-arrow-up-circle me-1"></i>${pendingNewBannerCount} new photo${pendingNewBannerCount > 1 ? 's' : ''} added`;
+        }
+
+        function insertNewPhotoCards(newPhotos) {
+            if (!Array.isArray(newPhotos) || newPhotos.length === 0) return;
+            const ordered = [...newPhotos].reverse(); // oldest-first so prepending puts newest at top
+            let added = 0;
+
+            ordered.forEach(photo => {
+                const pid = Number(photo.id);
+                if (!pid || knownIds.has(pid)) return;
+                knownIds.add(pid);
+                if (pid > maxPhotoId) maxPhotoId = pid;
+
+                const headerLabel = photo.group_header || 'Recent';
+                let targetGrid = null;
+                document.querySelectorAll('.timeline-header').forEach(h => {
+                    if (!targetGrid && h.textContent.trim() === headerLabel) {
+                        const wrapper = h.closest('div');
+                        if (wrapper && wrapper.nextElementSibling && wrapper.nextElementSibling.classList.contains('photo-grid')) {
+                            targetGrid = wrapper.nextElementSibling;
+                        }
+                    }
+                });
+
+                if (!targetGrid) {
+                    const firstHeader = document.querySelector('.timeline-header');
+                    const anchor = firstHeader ? firstHeader.closest('div') : document.querySelector('main.main-content');
+                    if (anchor) {
+                        const groupHtml = `
+                            <div class="d-flex align-items-center gap-3 mb-3 mt-4 px-2">
+                                <h5 class="mb-0 fw-bold opacity-75 timeline-header" style="color: var(--text-primary);">${escapeHtml(headerLabel)}</h5>
+                                <div class="flex-grow-1 border-bottom border-secondary opacity-25" style="border-color: var(--border-color) !important;"></div>
+                            </div>
+                            <div class="photo-grid"></div>`;
+                        if (firstHeader) {
+                            anchor.insertAdjacentHTML('beforebegin', groupHtml);
+                            targetGrid = anchor.previousElementSibling;
+                        } else {
+                            // Replace empty-state placeholder cleanly
+                            const emptyPlaceholder = document.querySelector('main.main-content .text-center.py-5');
+                            if (emptyPlaceholder) emptyPlaceholder.remove();
+                            anchor.insertAdjacentHTML('beforeend', groupHtml);
+                            targetGrid = anchor.querySelector('.photo-grid');
+                        }
+                    }
+                }
+
+                if (targetGrid) {
+                    targetGrid.insertAdjacentHTML('afterbegin', buildLivePhotoCardHtml(photo));
+                    added++;
+                }
+            });
+
+            if (added > 0 && window.scrollY > 300) {
+                showNewPhotosPill(added);
+            }
+        }
+
+        function patchUpdatedPhotoCards(updatedPhotos) {
+            if (!Array.isArray(updatedPhotos) || updatedPhotos.length === 0) return;
+            updatedPhotos.forEach(photo => {
+                const el = document.querySelector(`.photo-item[data-id="${Number(photo.id)}"]`);
+                if (!el) return;
+                if (photo.dimensions) el.setAttribute('data-dimensions', photo.dimensions);
+                if (photo.exif_b64) el.setAttribute('data-exif-b64', photo.exif_b64);
+                if (photo.location !== undefined) el.setAttribute('data-location', photo.location || '');
+                if (photo.date_label) el.setAttribute('data-date', photo.date_label);
+                if (photo.is_favorite) el.setAttribute('data-favorite', photo.is_favorite);
+                const img = el.querySelector('img');
+                if (img && photo.thumb_url && img.getAttribute('src') !== photo.thumb_url) {
+                    img.setAttribute('src', photo.thumb_url);
+                }
+            });
+        }
+
+        function removeDeletedPhotoCards(removedIds) {
+            if (!Array.isArray(removedIds) || removedIds.length === 0) return;
+            removedIds.forEach(id => {
+                const el = document.querySelector(`.photo-item[data-id="${Number(id)}"]`);
+                if (el) {
+                    el.style.transition = 'opacity 0.25s ease, transform 0.25s ease';
+                    el.style.opacity = '0';
+                    el.style.transform = 'scale(0.92)';
+                    setTimeout(() => el.remove(), 260);
+                }
+                knownIds.delete(Number(id));
+            });
+        }
+
+        async function pollLiveDelta(force = false) {
+            if (inFlight || (document.hidden && !force)) return;
+            inFlight = true;
+            try {
+                const includeItems = isMainGalleryPage() ? '1' : '0';
+                const qs = new URLSearchParams({
+                    since_id: String(maxPhotoId),
+                    since_updated: lastServerTime,
+                    sort: currentSortParam(),
+                    include_items: includeItems
+                });
+                const resp = await fetch(`${BASE_URL}photos/live-delta?${qs.toString()}`, {
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                    credentials: 'same-origin'
+                });
+                if (!resp.ok) return;
+                const data = await resp.json();
+                if (data.status !== 'success') return;
+
+                if (data.server_time) lastServerTime = data.server_time;
+                if (data.counts && typeof data.counts === 'object') {
+                    Object.keys(data.counts).forEach(k => patchSidebarCounter(k, data.counts[k]));
+                }
+                if (data.storage) patchStorageWidget(data.storage);
+                if (includeItems === '1') {
+                    insertNewPhotoCards(data.new_photos);
+                    patchUpdatedPhotoCards(data.updated_photos);
+                    removeDeletedPhotoCards(data.removed_ids);
+                }
+                if (typeof data.max_id === 'number' && data.max_id > maxPhotoId) {
+                    maxPhotoId = data.max_id;
+                }
+            } catch (_e) {
+                // Silent retry on next interval
+            } finally {
+                inFlight = false;
+            }
+        }
+
+        window.chegePollLiveDelta = pollLiveDelta;
+        setInterval(() => pollLiveDelta(false), LIVE_POLL_MS);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) pollLiveDelta(true);
+        });
+    })();
 
     // Register PWA Service Worker
     if ('serviceWorker' in navigator) {

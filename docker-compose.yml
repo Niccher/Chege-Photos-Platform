@@ -137,7 +137,8 @@ services:
       /usr/bin/mc mb --ignore-existing myminio/${S3_MODELS_BUCKET:-chege-models};
       /usr/bin/mc mb --ignore-existing myminio/${S3_BACKUPS_BUCKET:-chege-backups};
       /usr/bin/mc anonymous set none myminio/${S3_BUCKET:-chege-photos}/thumbnails || true;
-      echo 'MinIO buckets (photos, models, backups) initialized with private access';
+      printf '{"Rules":[{"ID":"abort-incomplete-multipart-24h","Status":"Enabled","AbortIncompleteMultipartUpload":{"DaysAfterInitiation":1}}]}' | /usr/bin/mc ilm import myminio/${S3_BUCKET:-chege-photos} || true;
+      echo 'MinIO buckets (photos, models, backups) initialized with private access and 24h multipart cleanup';
       exit 0;
       "
     networks:
@@ -175,6 +176,10 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY:?S3_SECRET_KEY must be set in .env}
       S3_USE_PATH_STYLE: ${S3_USE_PATH_STYLE:-true}
       STATELESS_MINIO_PRIMARY: "true"
+      UPLOAD_CHUNK_SIZE_BYTES: ${UPLOAD_CHUNK_SIZE_BYTES:-8388608}
+      UPLOAD_CHUNK_THRESHOLD_BYTES: ${UPLOAD_CHUNK_THRESHOLD_BYTES:-10485760}
+      UPLOAD_MAX_CONCURRENT_PER_USER: ${UPLOAD_MAX_CONCURRENT_PER_USER:-2}
+      UPLOAD_SESSION_TTL_SEC: ${UPLOAD_SESSION_TTL_SEC:-86400}
     depends_on:
       mysql:
         condition: service_healthy
@@ -279,6 +284,7 @@ services:
       WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
       WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
       ML_DEVICE: ${ML_DEVICE:-cpu}
+      ML_CONCURRENT_WORKERS: ${ML_CONCURRENT_WORKERS:-2}
       ML_IDLE_UNLOAD_SEC: ${ML_IDLE_UNLOAD_SEC:-300}
     depends_on:
       mysql:
@@ -314,8 +320,7 @@ services:
     environment:
       DOZZLE_LEVEL: info
       DOZZLE_NO_ANALYTICS: "true"
-      DOZZLE_AUTH_PROVIDER: ${DOZZLE_AUTH_PROVIDER:-}
-      DOZZLE_USERS: ${DOZZLE_USERS:-}
+      DOZZLE_AUTH_PROVIDER: ${DOZZLE_AUTH_PROVIDER:-none}
     healthcheck:
       test: ["CMD", "/dozzle", "healthcheck"]
       interval: 10s

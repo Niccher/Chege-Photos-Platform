@@ -268,8 +268,10 @@ class Settings(BaseSettings):
         """Alias returning the active SigLIP model name for config endpoints."""
         return self.siglip_model_name
 
-    # ── Object Detection ────────────────────────────────────────
+    # ── Object Detection & SigLIP Zero-Shot Scene Tagging ───────
     object_det_threshold: float = 0.5
+    scene_tag_threshold: float = 0.12
+    scene_tag_max_per_photo: int = 6
 
     # ── Sensitive attributes & NSFW Moderation ──────────────────
     include_sensitive_attributes: bool = True

@@ -1,54 +1,88 @@
-# Git & CI
+# Git & Repo Metadata
 .git/
 .github/
 .gitignore
+.dockerignore
 .editorconfig
 
-# Environments & Secrets
+# Environments & Secrets (NEVER bake into images)
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+web/writable/cron_env.sh
 
 # IDEs & OS
 .idea/
 .vscode/
 *.swp
 *.swo
+*~
 .DS_Store
 Thumbs.db
+Desktop.ini
 
-# Documentation & Build Output
+# Documentation, Tests & Build Output
 docs/
 site/
 mkdocs.yml
 *.md
+scripts/
+web/tests/
+web/build/
+web/phpunit.xml*
+ml/tests/
 
-# Dependencies & Caches
+# Dependencies & Tooling Caches
 vendor/
+web/vendor/
 node_modules/
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
 venv/
+env/
+ml/.venv/
+ml/venv/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.phpunit.cache/
+.coverage
+coverage.xml
+htmlcov/
+*.egg-info/
 
-# Heavy Media, Model Weights & Backups (Stored in MinIO, never in Docker build context)
+# Heavy Media, Runtime Writable Data, Model Weights & Backups (Stored in MinIO)
 web/public/uploads/*
 web/public/thumbnails/*
 web/writable/cache/*
 web/writable/logs/*
 web/writable/session/*
 web/writable/debugbar/*
+web/writable/uploads/*
+web/writable/exports/*
 web/writable/vault/*
 web/writable/backups/*
 web/writable/downloads/*
 ml/models/
+ml/wheels/
+wheels/
 *.onnx
 *.safetensors
 *.bin
 *.pt
+*.pth
 *.gguf
+*.ckpt
+*.h5
 *.whl
 *.zip
 *.sql.gz
+*.bak
+*.tmp
 *.log

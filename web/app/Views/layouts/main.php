@@ -458,16 +458,30 @@
             <div class="storage-indicator p-3 rounded-4 mt-4" style="background: var(--card-bg); border: 1px solid var(--border-color);">
                 <div class="d-flex justify-content-between align-items-center mb-1">
                     <span class="small fw-bold" style="color: var(--text-primary);">Storage</span>
-                    <span class="small" style="color: var(--text-muted);"><?= round($storagePercent ?? 0) ?>%</span>
+                    <span class="small" id="sidebarStoragePercent" style="color: var(--text-muted);"><?= round($storagePercent ?? 0) ?>%</span>
                 </div>
                 <div class="progress" style="height: 6px; background-color: var(--border-color);">
-                    <div class="progress-bar <?= ($storagePercent ?? 0) > 90 ? 'bg-danger' : '' ?>" role="progressbar" style="width: <?= $storagePercent ?? 0 ?>%; background-color: var(--accent-color);" aria-valuenow="<?= $storagePercent ?? 0 ?>" aria-valuemin="0" aria-valuemax="100"></div>
+                    <div id="sidebarStorageBar" class="progress-bar <?= ($storagePercent ?? 0) > 90 ? 'bg-danger' : '' ?>" role="progressbar" style="width: <?= $storagePercent ?? 0 ?>%; background-color: var(--accent-color); transition: width 0.4s ease;" aria-valuenow="<?= $storagePercent ?? 0 ?>" aria-valuemin="0" aria-valuemax="100"></div>
+                </div>
                 <?php
                     $quotaBytes = (int)(setting('App.storageLimit') ?? 1073741824);
                     $quotaFormatted = ($quotaBytes === 0) ? 'Unlimited' : \App\Controllers\BaseController::formatBytesStatic($quotaBytes);
                 ?>
-                <p class="small mt-2 mb-0" style="font-size: 0.7rem; color: var(--text-muted);"><?= $storageUsed ?? '0 B' ?> of <?= $quotaFormatted ?> used</p>
+                <p class="small mt-2 mb-0" id="sidebarStorageSummary" style="font-size: 0.7rem; color: var(--text-muted);"><?= $storageUsed ?? '0 B' ?> of <?= $quotaFormatted ?> used</p>
             </div>
+            <style>
+                @keyframes chegeCountBump {
+                    0% { transform: scale(1); }
+                    40% { transform: scale(1.22); filter: brightness(1.25); }
+                    100% { transform: scale(1); }
+                }
+                .chege-count-bump { animation: chegeCountBump 0.45s ease-out; }
+                @keyframes chegeTileFadeIn {
+                    from { opacity: 0; transform: translateY(-8px) scale(0.97); }
+                    to { opacity: 1; transform: translateY(0) scale(1); }
+                }
+                .photo-item-live-in { animation: chegeTileFadeIn 0.35s ease-out; }
+            </style>
         </div>
     </nav>
 
@@ -777,6 +791,42 @@
                                 <div id="metaAltitude" style="font-size: 0.88rem;"></div>
                             </div>
                         </div>
+
+                        <!-- Color Profile & Ultra HDR -->
+                        <div class="d-flex align-items-start gap-3 mb-3" id="metaColorRow" style="display:none !important;">
+                            <i class="bi bi-palette2 mt-1" style="font-size: 1.1rem; color: #aaa; min-width: 20px;"></i>
+                            <div>
+                                <div style="font-size: 0.72rem; color: #888; margin-bottom: 2px;">Color &amp; HDR</div>
+                                <div id="metaColor" style="font-size: 0.88rem;"></div>
+                            </div>
+                        </div>
+
+                        <!-- Capture Timezone & Sub-Second -->
+                        <div class="d-flex align-items-start gap-3 mb-3" id="metaTimezoneRow" style="display:none !important;">
+                            <i class="bi bi-clock-history mt-1" style="font-size: 1.1rem; color: #aaa; min-width: 20px;"></i>
+                            <div>
+                                <div style="font-size: 0.72rem; color: #888; margin-bottom: 2px;">Capture Timezone</div>
+                                <div id="metaTimezone" style="font-size: 0.88rem;"></div>
+                            </div>
+                        </div>
+
+                        <!-- GPS Fix & UTC Timestamp -->
+                        <div class="d-flex align-items-start gap-3 mb-3" id="metaGpsMetaRow" style="display:none !important;">
+                            <i class="bi bi-broadcast-pin mt-1" style="font-size: 1.1rem; color: #aaa; min-width: 20px;"></i>
+                            <div>
+                                <div style="font-size: 0.72rem; color: #888; margin-bottom: 2px;">GPS Fix</div>
+                                <div id="metaGpsMeta" style="font-size: 0.88rem;"></div>
+                            </div>
+                        </div>
+
+                        <!-- Camera ISP Hints -->
+                        <div class="d-flex align-items-start gap-3 mb-3" id="metaHintsRow" style="display:none !important;">
+                            <i class="bi bi-stars mt-1" style="font-size: 1.1rem; color: #aaa; min-width: 20px;"></i>
+                            <div>
+                                <div style="font-size: 0.72rem; color: #888; margin-bottom: 2px;">Camera Hints</div>
+                                <div id="metaHints" style="font-size: 0.88rem;"></div>
+                            </div>
+                        </div>
                     </div>
 
                     <!-- ── PEOPLE & FACES SECTION ── -->
@@ -1083,6 +1133,9 @@
 <script>
     Dropzone.autoDiscover = false;
     window.APP_MAX_UPLOAD_MB = <?= (int) (setting('App.maxUploadSizeMb') ?: 500) ?>;
+    window.APP_CHUNK_SIZE_BYTES = <?= \App\Controllers\ChunkedUpload::getConfiguredChunkSizeBytes() ?>;
+    window.APP_CHUNK_THRESHOLD_BYTES = <?= \App\Controllers\ChunkedUpload::getConfiguredThresholdBytes() ?>;
+    window.APP_MAX_CONCURRENT_UPLOADS = <?= \App\Controllers\ChunkedUpload::getMaxConcurrentPerUser() ?>;
 </script>
 <!-- Custom JS -->
 <script src="<?= base_url('js/app.js?v=' . (file_exists(FCPATH . 'js/app.js') ? filemtime(FCPATH . 'js/app.js') : '1.0')) ?>"></script>

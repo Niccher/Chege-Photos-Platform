@@ -28,6 +28,16 @@ COCO_CLASSES = [
     "toothbrush"
 ]
 
+COCO_PET_CLASSES = frozenset({
+    "bird", "cat", "dog", "horse", "sheep",
+    "cow", "elephant", "bear", "zebra", "giraffe",
+})
+
+
+def classify_yolo_category(tag: str) -> str:
+    return "pets" if tag in COCO_PET_CLASSES else "objects"
+
+
 _net = None
 
 def download_yolov8_model():
@@ -89,7 +99,10 @@ def detect_objects(img_path: str, conf_threshold: float | None = None) -> list[d
                 if label not in seen_tags or confidence > seen_tags[label]:
                     seen_tags[label] = confidence
                     
-        return [{"tag": label, "confidence": conf} for label, conf in seen_tags.items()]
+        return [
+            {"tag": label, "category": classify_yolo_category(label), "confidence": conf}
+            for label, conf in seen_tags.items()
+        ]
     except Exception as exc:
         log.error("Object detection failed for %s: %s", img_path, exc)
         return []

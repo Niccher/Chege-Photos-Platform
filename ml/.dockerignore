@@ -1,42 +1,64 @@
-# Environments
+# Environments & Secrets
 .env
 .env.*
+*.pem
+*.key
 
-# IDEs
+# IDEs & Editors
 .idea/
 .vscode/
+*.swp
+*.swo
+*~
 
-# Git
+# Git & Docs
 .git/
 .gitignore
+.dockerignore
+*.md
 
-# Dependencies
+# Dependencies & Virtual Environments
 vendor/
 node_modules/
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
 .venv/
 venv/
 env/
 wheels/
 *.whl
+*.egg-info/
+.eggs/
 
-# Build & Models (Stored in minio://chege-models/, never baked into image)
+# Build & Model Weights (Stored in minio://chege-models/, never baked into image; keep app/models/)
 build/
 dist/
 models/
+!app/models/
 *.onnx
 *.safetensors
 *.bin
 *.pt
+*.pth
 *.gguf
+*.ckpt
+*.h5
 *.tmp
+*.bak
 *.zip
 
-# Tests & Logs
+# Tests, Caches & Logs
 tests/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
 *.log
 
 # OS
 .DS_Store
+Thumbs.db
+Desktop.ini

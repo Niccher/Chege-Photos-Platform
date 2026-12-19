@@ -10,35 +10,149 @@ class Tokens extends BaseController
     {
         $userId = auth()->id();
         $model  = new AuthTokenModel();
+        $db     = \Config\Database::connect();
+
+        $activeAccessTokens = [];
+        $activeIdsMap       = [];
+        $user               = auth()->user();
+        $rawAccessTokens    = $user ? $user->accessTokens() : [];
+        foreach ($rawAccessTokens as $at) {
+            $activeIdsMap[(int) $at->id] = true;
+        }
+
+        // Count activity events per auth_token_id in one grouped query
+        $activityCounts = [];
+        if ($db->tableExists('tbl_token_activity')) {
+            $actRows = $db->table('tbl_token_activity')
+                ->select('auth_token_id, COUNT(*) as cnt')
+                ->where('user_id', $userId)
+                ->where('auth_token_id IS NOT NULL', null, false)
+                ->groupBy('auth_token_id')
+                ->get()
+                ->getResultArray();
+            foreach ($actRows as $ar) {
+                $activityCounts[(int) $ar['auth_token_id']] = (int) $ar['cnt'];
+            }
+        }
 
         $tokens = $model->where('user_id', $userId)->orderBy('created_at', 'DESC')->findAll();
+        $nowTs  = time();
         foreach ($tokens as &$tok) {
             if (! empty($tok['token']) && strlen($tok['token']) === 64) {
                 $tok['token'] = '••••••••';
             }
+            $isUsed        = (int) ($tok['is_used'] ?? 0) === 1;
+            $expiresTs     = ! empty($tok['expires_at']) ? strtotime((string) $tok['expires_at']) : null;
+            $isExpired     = ! $isUsed && $expiresTs !== null && $expiresTs < $nowTs;
+            $accessTokenId = ! empty($tok['access_token_id']) ? (int) $tok['access_token_id'] : null;
+            $logoutSource  = ! empty($tok['logout_source']) ? strtolower((string) $tok['logout_source']) : null;
+            $isSessionLive = $accessTokenId !== null && isset($activeIdsMap[$accessTokenId]);
+
+            // Compute clear, unified session status for UI badges
+            if (! $isUsed) {
+                if (($tok['last_status'] ?? '') === 'failed') {
+                    $sessionStatus = 'failed';
+                } elseif ($isExpired) {
+                    $sessionStatus = 'expired';
+                } else {
+                    $sessionStatus = 'pending';
+                }
+            } elseif ($isSessionLive) {
+                $sessionStatus = 'active';
+            } elseif ($logoutSource === 'web') {
+                $sessionStatus = 'logged_out_web';
+            } elseif ($logoutSource === 'android') {
+                $sessionStatus = 'logged_out_android';
+            } elseif ($logoutSource !== null) {
+                $sessionStatus = 'logged_out_' . $logoutSource;
+            } elseif ($accessTokenId !== null) {
+                $sessionStatus = 'revoked';
+            } else {
+                // Legacy token before access_token_id column existed: check by name match
+                $legacyLive = false;
+                foreach ($rawAccessTokens as $at) {
+                    if ($at->name === ($tok['device_name'] ?? '') . ' (token)' || $at->name === ($tok['device_name'] ?? '')) {
+                        $legacyLive = true;
+                        $accessTokenId = (int) $at->id;
+                        break;
+                    }
+                }
+                $sessionStatus = $legacyLive ? 'active' : 'revoked';
+                $isSessionLive = $legacyLive;
+            }
+
+            $parsedScopes = ['*'];
+            if (! empty($tok['scopes'])) {
+                $dec = is_array($tok['scopes']) ? $tok['scopes'] : json_decode((string) $tok['scopes'], true);
+                if (is_array($dec) && ! empty($dec)) {
+                    $parsedScopes = array_values($dec);
+                }
+            }
+
+            $tok['is_used']          = $isUsed ? 1 : 0;
+            $tok['is_expired']       = $isExpired;
+            $tok['is_session_live']  = $isSessionLive;
+            $tok['session_status']   = $sessionStatus;
+            $tok['access_token_id']  = $accessTokenId;
+            $tok['scopes_list']      = $parsedScopes;
+            $tok['last_status']      = $tok['last_status'] ?? ($isUsed ? 'success' : ($isExpired ? 'expired' : 'pending'));
+            $tok['last_tested_at']   = $tok['last_tested_at'] ?? ($tok['used_at'] ?? null);
+            $tok['attempt_count']    = (int) ($tok['attempt_count'] ?? ($isUsed ? 1 : 0));
+            $tok['activity_count']   = $activityCounts[(int) $tok['id']] ?? 0;
+
+            // Infer brand for legacy rows that only stored "Brand Model" in device_name
+            if (empty($tok['device_brand']) && ! empty($tok['device_name']) && str_contains((string) $tok['device_name'], ' ')) {
+                $parts = preg_split('/\s+/', trim((string) $tok['device_name']), 2);
+                $tok['device_brand'] = ucfirst(strtolower((string) ($parts[0] ?? '')));
+            }
         }
         unset($tok);
 
-        $activeAccessTokens = [];
-        $user = auth()->user();
         if ($user) {
-            $rawAccessTokens = $user->accessTokens();
-            
-            // Fetch used tokens for this user to match device metadata
-            $authTokens = $model->where('user_id', $userId)->where('is_used', 1)->findAll();
-            $deviceMap = [];
-            foreach ($authTokens as $t) {
-                // Map by name (both token and direct password login variants)
-                $deviceMap[$t['device_name'] . ' (token)'] = $t;
-                $deviceMap[$t['device_name']] = $t;
+            // Match device metadata primarily by exact access_token_id, falling back to device name
+            $byAccessId   = [];
+            $deviceByName = [];
+            foreach ($tokens as $t) {
+                if ((int) ($t['is_used'] ?? 0) !== 1) {
+                    continue;
+                }
+                if (! empty($t['access_token_id'])) {
+                    $byAccessId[(int) $t['access_token_id']] = $t;
+                }
+                if (! empty($t['device_name'])) {
+                    $deviceByName[$t['device_name'] . ' (token)'] = $t;
+                    $deviceByName[$t['device_name']] = $t;
+                    if (! empty($t['device_brand'])) {
+                        $deviceByName[$t['device_brand'] . ' ' . $t['device_name'] . ' (token)'] = $t;
+                    }
+                }
             }
 
             foreach ($rawAccessTokens as $at) {
-                $mapped = $deviceMap[$at->name] ?? null;
+                $mapped = $byAccessId[(int) $at->id] ?? ($deviceByName[$at->name] ?? null);
+                $brand  = $mapped['device_brand'] ?? null;
+                if (empty($brand) && ! empty($mapped['device_name']) && str_contains((string) $mapped['device_name'], ' ')) {
+                    $parts = preg_split('/\s+/', trim((string) $mapped['device_name']), 2);
+                    $brand = ucfirst(strtolower((string) ($parts[0] ?? '')));
+                }
+
+                // Normalize scopes from Shield AccessToken (falling back to pairing token scopes)
+                $rawScopes = $at->scopes;
+                if (is_string($rawScopes)) {
+                    $decoded = json_decode($rawScopes, true);
+                    $rawScopes = is_array($decoded) ? $decoded : array_filter(array_map('trim', explode(',', $rawScopes)));
+                }
+                $normalizedScopes = is_array($rawScopes) && ! empty($rawScopes)
+                    ? array_values($rawScopes)
+                    : ($mapped['scopes_list'] ?? ['*']);
+
                 $activeAccessTokens[] = [
-                    'id'             => $at->id,
+                    'id'             => (int) $at->id,
+                    'auth_token_id'  => isset($mapped['id']) ? (int) $mapped['id'] : null,
                     'name'           => $at->name,
-                    'scopes'         => $at->scopes,
+                    'device_name'    => $mapped['device_name'] ?? $at->name,
+                    'device_brand'   => $brand,
+                    'scopes'         => $normalizedScopes,
                     'last_used_at'   => $at->last_used_at ? $at->last_used_at->format('Y-m-d H:i:s') : null,
                     'created_at'     => $at->created_at ? $at->created_at->format('Y-m-d H:i:s') : null,
                     'device_uuid'    => $mapped['device_uuid'] ?? null,
@@ -48,14 +162,16 @@ class Tokens extends BaseController
                     'timezone'       => $mapped['timezone'] ?? null,
                     'kernel_version' => $mapped['kernel_version'] ?? null,
                     'device_id'      => $mapped['device_id'] ?? null,
+                    'activity_count' => isset($mapped['id']) ? ($activityCounts[(int) $mapped['id']] ?? 0) : 0,
                 ];
             }
         }
 
         return $this->response->setJSON([
             'status'         => 'success',
+            'server_time'    => date('Y-m-d H:i:s'),
             'tokens'         => $tokens,
-            'active_devices' => $activeAccessTokens
+            'active_devices' => $activeAccessTokens,
         ]);
     }
 
@@ -89,10 +205,22 @@ class Tokens extends BaseController
             $insertData['expires_at'] = date('Y-m-d H:i:s', time() + 600); // 10-minute pairing TTL
         }
 
-        $model->save($insertData);
+        if (! $model->save($insertData)) {
+            log_message('error', 'Failed to persist pairing token: ' . json_encode($model->errors()));
+            return $this->response->setJSON([
+                'status'  => 'error',
+                'message' => 'Failed to save pairing token. Please try again.',
+            ])->setStatusCode(500);
+        }
 
         $id = $model->getInsertID();
         $record = $model->find($id);
+        if (! is_array($record)) {
+            return $this->response->setJSON([
+                'status'  => 'error',
+                'message' => 'Pairing token could not be loaded after creation.',
+            ])->setStatusCode(500);
+        }
         // Return the plaintext 8-char code ONCE on creation; only the SHA-256 hash is stored at rest
         $record['token'] = $plainToken;
 
@@ -139,7 +267,116 @@ class Tokens extends BaseController
             ->where('id', $id)
             ->delete();
 
-        return $this->response->setJSON(['status' => 'success', 'message' => 'Device access revoked successfully.']);
+        // Mark linked pairing token as logged out via Web + log activity
+        $linkedAuthTokenId = null;
+        if ($db->fieldExists('access_token_id', 'tbl_auth_tokens')) {
+            $linked = $db->table('tbl_auth_tokens')
+                ->where('user_id', $userId)
+                ->where('access_token_id', (int) $id)
+                ->get()
+                ->getRowArray();
+            if ($linked) {
+                $linkedAuthTokenId = (int) $linked['id'];
+            }
+        }
+        if ($linkedAuthTokenId === null && ! empty($record->name)) {
+            $cleanName = preg_replace('/\s+\(token\)$/', '', (string) $record->name);
+            $linked = $db->table('tbl_auth_tokens')
+                ->where('user_id', $userId)
+                ->where('is_used', 1)
+                ->groupStart()
+                    ->where('device_name', $cleanName)
+                    ->orWhere('device_name', (string) $record->name)
+                ->groupEnd()
+                ->orderBy('id', 'DESC')
+                ->get()
+                ->getRowArray();
+            if ($linked) {
+                $linkedAuthTokenId = (int) $linked['id'];
+            }
+        }
+
+        if ($linkedAuthTokenId !== null && $db->fieldExists('logged_out_at', 'tbl_auth_tokens')) {
+            $db->table('tbl_auth_tokens')
+                ->where('id', $linkedAuthTokenId)
+                ->update([
+                    'logged_out_at' => date('Y-m-d H:i:s'),
+                    'logout_source' => 'web',
+                ]);
+        }
+
+        helper('audit');
+        log_token_activity(
+            'LOGGED_OUT_WEB',
+            'Logged out remotely from WebApp (' . (string) ($record->name ?: 'Device') . ')',
+            (int) $userId,
+            $linkedAuthTokenId,
+            (int) $id
+        );
+        log_security_action('DEVICE_LOGOUT', 'SUCCESS', [
+            'source'          => 'web',
+            'access_token_id' => (int) $id,
+            'auth_token_id'   => $linkedAuthTokenId,
+        ], (int) $userId);
+
+        return $this->response->setJSON(['status' => 'success', 'message' => 'Device logged out and access revoked.']);
+    }
+
+    /**
+     * Returns the activity timeline for a specific pairing token (auth_token_id)
+     * or active device (via ?by=access_token), strictly scoped to auth()->id().
+     */
+    public function activity(int $id)
+    {
+        $userId = auth()->id();
+        $by     = (string) ($this->request->getGet('by') ?? 'auth_token');
+        $db     = \Config\Database::connect();
+
+        if (! $db->tableExists('tbl_token_activity')) {
+            return $this->response->setJSON(['status' => 'success', 'activities' => []]);
+        }
+
+        $builder = $db->table('tbl_token_activity')
+            ->where('user_id', $userId);
+
+        if ($by === 'access_token') {
+            $linkedAuth = $db->fieldExists('access_token_id', 'tbl_auth_tokens')
+                ? $db->table('tbl_auth_tokens')->select('id')->where('user_id', $userId)->where('access_token_id', $id)->get()->getRowArray()
+                : null;
+            $builder->groupStart()
+                ->where('access_token_id', $id);
+            if ($linkedAuth) {
+                $builder->orWhere('auth_token_id', (int) $linkedAuth['id']);
+            }
+            $builder->groupEnd();
+        } else {
+            $tok = $db->table('tbl_auth_tokens')
+                ->where('user_id', $userId)
+                ->where('id', $id)
+                ->get()
+                ->getRowArray();
+            if (! $tok) {
+                return $this->response->setJSON(['status' => 'error', 'message' => 'Token not found.'])->setStatusCode(404);
+            }
+            $builder->groupStart()
+                ->where('auth_token_id', $id);
+            if (! empty($tok['access_token_id'])) {
+                $builder->orWhere('access_token_id', (int) $tok['access_token_id']);
+            }
+            $builder->groupEnd();
+        }
+
+        $activities = $builder
+            ->orderBy('created_at', 'DESC')
+            ->orderBy('id', 'DESC')
+            ->limit(100)
+            ->get()
+            ->getResultArray();
+
+        return $this->response->setJSON([
+            'status'     => 'success',
+            'activities' => $activities,
+        ]);
     }
     public function qr($token)
     {

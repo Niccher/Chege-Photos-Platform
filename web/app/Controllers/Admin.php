@@ -554,6 +554,46 @@ class Admin extends BaseController
         }
     }
 
+    public function backfillSceneTags()
+    {
+        try {
+            $dryRun = filter_var($this->request->getPost('dry_run') ?? false, FILTER_VALIDATE_BOOLEAN);
+            $client = service('curlrequest', [
+                'connect_timeout' => 5,
+                'timeout'         => 180,
+                'headers'         => [
+                    'X-API-KEY' => $this->getMlApiKey(),
+                ],
+                'http_errors'     => false,
+            ]);
+
+            $url = $this->getMlUrl() . '/api/v1/maintenance/backfill-scene-tags' . ($dryRun ? '?dry_run=true' : '');
+            $response = $client->post($url);
+            $body = json_decode($response->getBody(), true);
+
+            if ($response->getStatusCode() === 200 && is_array($body)) {
+                $scored = (int) ($body['photos_scored'] ?? 0);
+                $tagged = (int) ($body['photos_tagged'] ?? 0);
+                $written = (int) ($body['tags_written'] ?? 0);
+                return $this->response->setJSON([
+                    'status'  => 'success',
+                    'message' => "Scene backfill complete: scored {$scored} photos, tagged {$tagged} photos ({$written} tags).",
+                    'data'    => $body,
+                ]);
+            }
+
+            return $this->response->setJSON([
+                'status'  => 'error',
+                'message' => $body['detail'] ?? ('ML backfill failed: HTTP ' . $response->getStatusCode()),
+            ])->setStatusCode(502);
+        } catch (\Throwable $e) {
+            return $this->response->setJSON([
+                'status'  => 'error',
+                'message' => 'Cannot connect to ML service: ' . $e->getMessage(),
+            ])->setStatusCode(500);
+        }
+    }
+
     public function autotuneMl()
     {
         try {
